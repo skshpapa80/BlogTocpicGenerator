@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from blog_generator.config import (
+    ENV_PATH_OVERRIDE_VAR,
+    Settings,
+    ensure_env_initialized,
+    get_env_file_path,
+    mask_secret,
+    read_env_values,
+    run_config_wizard,
+)
+from blog_generator.generator import (
+    BlogGenerator,
+    clean_markdown_output,
+    parse_topic_lines,
+)
+from blog_generator.prompts import (
+    POST_SYSTEM_PROMPT,
+    TOPIC_SYSTEM_PROMPT,
+    build_post_user_prompt,
+)
+from blog_generator.providers import create_provider
+from blog_generator.providers.base import LLMProvider
+from blog_generator.providers.nvidia_provider import NvidiaProvider
+from blog_generator.storage import sanitize_filename, save_markdown_post
+
+
+class FakeProvider(LLMProvider):
+    name = "fake"
+    model = "fake-model"
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[tuple[str, str, float]] = []
+
+    def generate_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.7,
+    ) -> str:
+        self.calls.append((system_prompt, user_prompt, temperature))
+        return self._responses.pop(0)
+
+    def list_models(self) -> list[str]:
+        return [self.model]
+
+
+class TestPromptsAndParsing(unittest.TestCase):
+    def test_post_user_prompt_format(self) -> None:
+        prompt = build_post_user_prompt(
+            topic_title="파이썬 비동기 프로그래밍 입문",
+            category="파이썬 개발",
+        )
+        self.assertIn("제목(글감): 파이썬 비동기 프로그래밍 입문", prompt)
+        self.assertIn("주제 영역: 파이썬 개발", prompt)
+        self.assertIn("800~1400자 내외", prompt)
+        self.assertIn("도입-본문(소제목 3~6개)-마무리", prompt)
+
+    def test_parse_topic_lines_cleans_bullets_numbers_and_quotes(self) -> None:
+        raw = """
+        1. "파이썬 가상환경 완벽 정리"
+        - Docker로 로컬 개발 환경 통일하기
+        • 'AI 에이전트 워크플로우 설계 팁'
+
+        파이썬 가상환경 완벽 정리
+        """
+        topics = parse_topic_lines(raw, limit=3)
+        self.assertEqual(
+            topics,
+            [
+                "파이썬 가상환경 완벽 정리",
+                "Docker로 로컬 개발 환경 통일하기",
+                "AI 에이전트 워크플로우 설계 팁",
+            ],
+        )
+
+    def test_clean_markdown_output_strips_code_fence(self) -> None:
+        wrapped = "```markdown\n# 제목\n\n## 소제목\n본문 내용\n```"
+        self.assertEqual(clean_markdown_output(wrapped), "# 제목\n\n## 소제목\n본문 내용")
+
+
+class TestStorage(unittest.TestCase):
+    def test_sanitize_filename(self) -> None:
+        self.assertEqual(
+            sanitize_filename('파이썬: 초보자를 위한 "완벽" 가이드?'),
+            "파이썬_초보자를_위한_완벽_가이드",
+        )
+
+    def test_save_markdown_post_creates_output_dir_and_handles_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "output"
+            first = save_markdown_post(
+                content="# 첫 글\n\n본문",
+                topic_title="테스트 글감",
+                output_dir=out_dir,
+                provider_name="gemini",
+                timestamp="20261202_210000",
+            )
+            second = save_markdown_post(
+                content="# 두 번째 글\n\n본문",
+                topic_title="테스트 글감",
+                output_dir=out_dir,
+                provider_name="gemini",
+                timestamp="20261202_210000",
+            )
+
+            self.assertTrue(first.exists())
+            self.assertTrue(second.exists())
+            self.assertEqual(first.name, "20261202_210000_gemini_테스트_글감.md")
+            self.assertEqual(second.name, "20261202_210000_gemini_테스트_글감_2.md")
+            self.assertEqual(first.read_text(encoding="utf-8"), "# 첫 글\n\n본문\n")
+
+
+class TestBlogGeneratorAndProviders(unittest.TestCase):
+    def test_two_stage_generation_and_save(self) -> None:
+        provider = FakeProvider(
+            responses=[
+                "초보자를 위한 LLM API 선택 가이드\n로컬 개발자를 위한 프롬프트 튜닝",
+                "# 초보자를 위한 LLM API 선택 가이드\n\n## 들어가며\n내용입니다.",
+            ]
+        )
+        generator = BlogGenerator(provider)
+
+        topics = generator.generate_topics(category="IT/AI", count=2)
+        self.assertEqual(len(topics), 2)
+        self.assertEqual(provider.calls[0][0], TOPIC_SYSTEM_PROMPT)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = generator.generate_and_save_post(
+                topic_title=topics[0],
+                category="IT/AI",
+                output_dir=tmpdir,
+            )
+            self.assertEqual(provider.calls[1][0], POST_SYSTEM_PROMPT)
+            self.assertIsNotNone(result.output_path)
+            assert result.output_path is not None
+            self.assertTrue(result.output_path.exists())
+            self.assertIn("# 초보자를 위한 LLM API 선택 가이드", result.output_path.read_text(encoding="utf-8"))
+
+    def test_create_provider_validates_keys_and_names(self) -> None:
+        empty_settings = Settings(
+            gemini_api_key=None,
+            gemini_model="gemini-3.5-flash-lite",
+            nvidia_api_key=None,
+            nvidia_model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            nvidia_base_url="https://integrate.api.nvidia.com/v1",
+            output_dir="output",
+            env_file=Path("dummy.env"),
+        )
+        with self.assertRaises(ValueError):
+            create_provider("gemini", empty_settings)
+        with self.assertRaises(ValueError):
+            create_provider("nvidia", empty_settings)
+        with self.assertRaises(ValueError):
+            create_provider("unknown", empty_settings)
+
+    @patch("blog_generator.providers.nvidia_provider.OpenAI")
+    def test_nvidia_provider_strips_think_tags(self, mock_openai_cls: MagicMock) -> None:
+        mock_client = mock_openai_cls.return_value
+        mock_choice = MagicMock()
+        mock_choice.message.content = "<think>내부 추론 과정</think>\n# 제목\n\n본문입니다."
+        mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
+
+        provider = NvidiaProvider(api_key="test-key", model="deepseek-ai/deepseek-r1")
+        result = provider.generate_text("sys", "user")
+        self.assertEqual(result, "# 제목\n\n본문입니다.")
+
+    @patch("blog_generator.providers.nvidia_provider.OpenAI")
+    def test_nvidia_provider_list_models(self, mock_openai_cls: MagicMock) -> None:
+        mock_client = mock_openai_cls.return_value
+        mock_client.models.list.return_value = MagicMock(
+            data=[
+                MagicMock(id="meta/llama-3.3-70b-instruct"),
+                MagicMock(id="qwen/qwen3-next-80b-a3b-instruct"),
+            ]
+        )
+        provider = NvidiaProvider(api_key="test-key")
+        self.assertEqual(
+            provider.list_models(),
+            ["meta/llama-3.3-70b-instruct", "qwen/qwen3-next-80b-a3b-instruct"],
+        )
+
+
+class TestExternalEnvConfig(unittest.TestCase):
+    def test_default_env_path_is_outside_project_dir(self) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(ENV_PATH_OVERRIDE_VAR, None)
+            env_path = get_env_file_path()
+            project_root = Path(__file__).resolve().parent.parent
+            self.assertNotIn(project_root, env_path.parents)
+            self.assertEqual(env_path.name, ".env")
+
+    def test_mask_secret(self) -> None:
+        self.assertEqual(mask_secret(None), "미설정")
+        self.assertEqual(mask_secret("short"), "*****")
+        self.assertEqual(mask_secret("AIzaSy1234567890"), "AIza...7890")
+
+    def test_config_wizard_creates_and_preserves_existing_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "external_cfg" / ".env"
+
+            # 1차 실행: 신규 생성
+            inputs_first = iter(["gemini-key-1234", "nvapi-key-5678", "", ""])
+            saved = run_config_wizard(
+                env_path=env_path,
+                input_fn=lambda _: next(inputs_first),
+                print_fn=lambda _: None,
+            )
+            self.assertEqual(saved, env_path)
+            self.assertTrue(env_path.exists())
+
+            values = read_env_values(env_path)
+            self.assertEqual(values["GEMINI_API_KEY"], "gemini-key-1234")
+            self.assertEqual(values["NVIDIA_API_KEY"], "nvapi-key-5678")
+            self.assertEqual(values["GEMINI_MODEL"], "gemini-3.5-flash-lite")
+
+            # 2차 실행: Enter 입력 시 기존 값 유지, NVIDIA 모델만 변경
+            inputs_second = iter(["", "", "", "qwen/qwen2.5-72b-instruct"])
+            run_config_wizard(
+                env_path=env_path,
+                input_fn=lambda _: next(inputs_second),
+                print_fn=lambda _: None,
+            )
+            updated = read_env_values(env_path)
+            self.assertEqual(updated["GEMINI_API_KEY"], "gemini-key-1234")
+            self.assertEqual(updated["NVIDIA_API_KEY"], "nvapi-key-5678")
+            self.assertEqual(updated["NVIDIA_MODEL"], "qwen/qwen2.5-72b-instruct")
+
+    def test_ensure_env_initialized_runs_only_when_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "cfg" / ".env"
+            called = {"count": 0}
+
+            def fake_input(_: str) -> str:
+                called["count"] += 1
+                return "test-value"
+
+            # 파일이 없으므로 마법사 실행됨
+            ensure_env_initialized(
+                env_path=env_path,
+                input_fn=fake_input,
+                print_fn=lambda _: None,
+            )
+            self.assertTrue(env_path.exists())
+            self.assertEqual(called["count"], 4)
+
+            # 이미 존재하므로 마법사 건너뜀
+            ensure_env_initialized(
+                env_path=env_path,
+                input_fn=fake_input,
+                print_fn=lambda _: None,
+            )
+            self.assertEqual(called["count"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

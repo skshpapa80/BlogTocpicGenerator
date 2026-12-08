@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import re
+from openai import OpenAI
+
+from .base import LLMProvider
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
+
+
+class NvidiaProvider(LLMProvider):
+    """Build NVIDIA (NVIDIA NIM) OpenAI 호환 API 프로바이더."""
+
+    name = "nvidia"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "nvidia/nemotron-3.5-lightning-30b-a3b",
+        base_url: str = "https://integrate.api.nvidia.com/v1",
+    ) -> None:
+        if not api_key:
+            raise ValueError("NVIDIA_API_KEY 환경 변수가 설정되어 있지 않습니다.")
+        self.model = model
+        self._client = OpenAI(base_url=base_url, api_key=api_key)
+
+    def generate_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.7,
+    ) -> str:
+        completion = self._client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=2048,
+            stream=False,
+        )
+        content = (completion.choices[0].message.content or "").strip()
+        # 추론 모델(예: DeepSeek R1 등)이 <think> 태그를 포함하는 경우 본문만 정제
+        content = _THINK_BLOCK_RE.sub("", content).strip()
+        if not content:
+            raise RuntimeError(f"NVIDIA API({self.model})로부터 빈 응답을 받았습니다.")
+        return content
+
+    def list_models(self) -> list[str]:
+        response = self._client.models.list()
+        models = [item.id for item in response.data if getattr(item, "id", None)]
+        return sorted(set(models))

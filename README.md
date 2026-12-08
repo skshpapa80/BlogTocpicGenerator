@@ -1,0 +1,88 @@
+# BlogTocpicGenerator
+
+Google GenAI (`google-genai`) API와 Build NVIDIA (NVIDIA NIM) 모델 API를 활용해 블로그 글감을 추천받고 완성된 마크다운 포스팅을 `output/` 폴더에 저장하는 Python 프로젝트입니다.
+
+## 프로젝트 구조
+
+```text
+BlogTocpicGenerator/
+├── blog_generator/
+│   ├── config.py              # 환경 변수 및 기본 설정 로드
+│   ├── prompts.py             # 글감 추천 / 본문 작성 프롬프트 템플릿
+│   ├── generator.py           # 2단계 파이프라인 (글감 추천 -> 본문 생성)
+│   ├── rss.py                 # 선택적 RSS 피드 수집 유틸리티
+│   ├── storage.py             # output/ 폴더 마크다운(.md) 저장
+│   └── providers/
+│       ├── base.py            # LLMProvider 추상 클래스
+│       ├── gemini_provider.py # Google GenAI (Gemini) 구현
+│       └── nvidia_provider.py # Build NVIDIA (OpenAI 호환) 구현
+├── tests/
+│   └── test_generator.py      # 단위 테스트
+├── main.py                    # CLI 진입점
+├── rss_to_blog.py             # 기존 예제 스크립트
+├── .env.example               # 환경 변수 설정 예시
+└── requirements.txt           # 의존성 목록
+```
+
+## 설치 및 환경 설정
+
+1. 가상환경 생성 및 패키지 설치:
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\pip install -r requirements.txt
+   ```
+
+2. API 키 설정 (`config` 명령어):
+   API 키는 Git 저장소 외부의 사용자 설정 경로에 `.env` 파일로 안전하게 저장됩니다.
+   - Windows 기본 경로: `%APPDATA%\BlogTocpicGenerator\.env`
+   - Linux/macOS 기본 경로: `~/.config/BlogTocpicGenerator/.env`
+   - (선택) `BLOG_GENERATOR_ENV_FILE` 환경 변수로 저장 경로 변경 가능
+
+   ```powershell
+   # 대화형으로 API 키 및 기본 모델 입력/저장
+   .\.venv\Scripts\python main.py config
+
+   # 현재 설정 파일 경로 및 키 등록 상태 확인 (마스킹 출력)
+   .\.venv\Scripts\python main.py config --show
+   ```
+
+   > `.env` 파일이 아직 없는 상태에서 프로그램을 처음 실행하면 자동으로 API 키 입력 절차가 먼저 실행됩니다.
+
+## 사용 방법
+
+### 1. Google Gemini로 글감 추천 + 블로그 글 생성
+```powershell
+.\.venv\Scripts\python main.py --provider gemini --category "IT/AI" --count 3
+```
+
+### 2. Build NVIDIA 모델로 글감 추천 + 블로그 글 생성
+```powershell
+.\.venv\Scripts\python main.py --provider nvidia --category "파이썬 개발" --count 2
+```
+
+특정 Build NVIDIA 모델을 지정하려면 먼저 사용 가능한 모델 목록을 조회한 뒤 `--model` 옵션을 사용합니다:
+```powershell
+# 현재 사용 가능한 NVIDIA 모델 목록 조회 (키워드 필터 가능)
+.\.venv\Scripts\python main.py models --provider nvidia --filter qwen
+.\.venv\Scripts\python main.py models --provider nvidia --filter llama
+
+# 조회된 모델 ID로 실행
+.\.venv\Scripts\python main.py --provider nvidia --model "nvidia/nemotron-3.5-lightning-30b-a3b" --category "개발 생산성" --count 2
+```
+
+### 3. Gemini와 NVIDIA 두 API 모두로 생성 비교
+```powershell
+.\.venv\Scripts\python main.py --provider both --category "클라우드 아키텍처" --topic "Docker와 Kubernetes의 핵심 차이점"
+```
+
+### 4. RSS 피드를 참고해 글감 추천받기
+```powershell
+.\.venv\Scripts\python main.py --provider gemini --category "테크 트렌드" --rss-url "https://news.hada.io/rss/news" --count 3
+```
+
+### 5. 글감만 추천받기
+```powershell
+.\.venv\Scripts\python main.py --provider gemini --category "개발자 커리어" --count 5 --topics-only
+```
+
+생성된 마크다운 파일은 기본적으로 `output/` 폴더에 `YYYYMMDD_HHMMSS_{provider}_{제목}.md` 형식으로 저장됩니다.
