@@ -7,6 +7,35 @@ from .nvidia_provider import NvidiaProvider
 
 SUPPORTED_PROVIDERS = ("gemini", "nvidia")
 
+_NON_TEXT_GEN_MODEL_KEYWORDS = (
+    "guard",
+    "safety",
+    "reward",
+    "embed",
+    "rerank",
+    "topic-control",
+    "shield",
+    "parse",
+    "ocr",
+    "deplot",
+    "whisper",
+    "parakeet",
+    "canary",
+    "riva",
+    "flux",
+    "sdxl",
+    "stable-diffusion",
+    "cosmos",
+    "trellis",
+    "bge-",
+)
+
+
+def is_text_generation_model(model_id: str) -> bool:
+    """가드레일, 임베딩, 음성, 이미지 등 본문 생성에 쓰지 않는 모델을 걸러냅니다."""
+    lowered = model_id.lower()
+    return not any(keyword in lowered for keyword in _NON_TEXT_GEN_MODEL_KEYWORDS)
+
 
 def create_provider(
     provider_name: str,
@@ -38,4 +67,5 @@ __all__ = [
     "NvidiaProvider",
     "SUPPORTED_PROVIDERS",
     "create_provider",
+    "is_text_generation_model",
 ]

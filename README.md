@@ -50,6 +50,24 @@ BlogTocpicGenerator/
 
 ## 사용 방법
 
+인자 없이 실행하면 단계별 메뉴가 나옵니다.
+
+```powershell
+.\.venv\Scripts\python main.py
+```
+
+1. 메인 메뉴에서 `1`을 눌러 글 생성을 시작합니다. `2`는 API 키 설정, `3`은 모델 조회, `0`은 종료입니다.
+2. AI, 모델, 글감 방식, 주제 영역, RSS, 저장 경로를 순서대로 고릅니다. 각 단계에서 `0`을 누르면 메인 메뉴로 돌아갑니다.
+3. 마지막 확인 화면에서 선택한 내용을 검토한 뒤 `1`을 누르면 생성합니다.
+
+AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다. Windows에서는 `%APPDATA%\BlogTocpicGenerator\topics.json`입니다. 다음에 프로그램을 실행하면 메인 메뉴 `4` 또는 글감 단계의 `3`에서 그 제목을 고르고 본문을 작성할 수 있습니다. 여러 개는 `1,3`, 전체는 `a`입니다.
+
+`python main.py menu`도 같은 대화형 화면을 엽니다.
+
+### 파라미터로 바로 실행
+
+메뉴 없이 기존 명령으로 바로 실행할 수도 있습니다.
+
 ### 1. Google Gemini로 글감 추천 + 블로그 글 생성
 ```powershell
 .\.venv\Scripts\python main.py --provider gemini --category "IT/AI" --count 3

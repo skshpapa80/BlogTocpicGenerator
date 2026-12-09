@@ -13,8 +13,10 @@ from blog_generator.config import (
     run_config_wizard,
 )
 from blog_generator.generator import BlogGenerator
-from blog_generator.providers import SUPPORTED_PROVIDERS, create_provider
+from blog_generator.interactive import GenerateOptions, run_interactive_menu
+from blog_generator.providers import SUPPORTED_PROVIDERS, create_provider, is_text_generation_model
 from blog_generator.rss import fetch_rss_items
+from blog_generator.topics_store import load_topics, mark_topic_written, remember_topics, topics_path_for
 
 
 def build_config_parser() -> argparse.ArgumentParser:
@@ -28,35 +30,6 @@ def build_config_parser() -> argparse.ArgumentParser:
         help="현재 설정 파일 경로와 저장된 설정 상태(키 마스킹)를 출력합니다.",
     )
     return parser
-
-
-_NON_TEXT_GEN_MODEL_KEYWORDS = (
-    "guard",
-    "safety",
-    "reward",
-    "embed",
-    "rerank",
-    "topic-control",
-    "shield",
-    "parse",
-    "ocr",
-    "deplot",
-    "whisper",
-    "parakeet",
-    "canary",
-    "riva",
-    "flux",
-    "sdxl",
-    "stable-diffusion",
-    "cosmos",
-    "trellis",
-    "bge-",
-)
-
-
-def is_text_generation_model(model_id: str) -> bool:
-    lowered = model_id.lower()
-    return not any(keyword in lowered for keyword in _NON_TEXT_GEN_MODEL_KEYWORDS)
 
 
 def build_models_parser() -> argparse.ArgumentParser:
@@ -209,31 +182,21 @@ def run_models_command(argv: Sequence[str]) -> int:
     return 0
 
 
-def run_generate_command(argv: Sequence[str]) -> int:
-    parser = build_generate_parser()
-    args = parser.parse_args(argv)
+def execute_generation(options: GenerateOptions, settings: Settings) -> int:
+    output_dir = options.output_dir or settings.output_dir
+    provider_names = resolve_providers(options.provider)
 
-    if args.count < 1:
-        parser.error("--count는 1 이상이어야 합니다.")
-
-    # .env 파일이 없으면 초기 실행 시 API 키 입력 마법사 자동 실행
-    env_path = ensure_env_initialized()
-    settings = Settings.from_env(env_path=env_path)
-
-    output_dir = args.output_dir or settings.output_dir
-    provider_names = resolve_providers(args.provider)
-
-    if args.provider == "both" and args.model:
-        print("[안내] --provider both 사용 시 --model 옵션은 무시되고 각 프로바이더의 기본 모델을 사용합니다.")
+    if options.provider == "both" and options.model:
+        print("[안내] 두 API를 함께 쓸 때는 모델 지정이 무시되고 각 프로바이더의 기본 모델을 사용합니다.")
 
     rss_items: list[dict[str, str]] | None = None
-    if args.rss_url:
-        print(f"RSS 피드 수집 중: {args.rss_url}")
-        rss_items = fetch_rss_items(args.rss_url, limit=args.rss_limit)
+    if options.rss_url:
+        print(f"RSS 피드 수집 중: {options.rss_url}")
+        rss_items = fetch_rss_items(options.rss_url, limit=options.rss_limit)
         print(f"수집된 RSS 항목: {len(rss_items)}건")
 
     for provider_name in provider_names:
-        model_override = args.model if args.provider != "both" else None
+        model_override = options.model if options.provider != "both" else None
         try:
             provider = create_provider(
                 provider_name=provider_name,
@@ -248,39 +211,102 @@ def run_generate_command(argv: Sequence[str]) -> int:
         generator = BlogGenerator(provider)
         print(f"\n=== [{provider.name}] 모델: {provider.model} ===")
 
-        if args.topic:
-            topics = [args.topic]
+        if options.selected_topics:
+            topic_jobs = list(options.selected_topics)
+        elif options.topic:
+            topic_jobs = [(options.topic, options.category)]
         else:
-            print(f"주제 영역 '{args.category}'에 대한 글감 {args.count}개 추천 중...")
-            topics = generator.generate_topics(
-                category=args.category,
-                count=args.count,
+            print(f"주제 영역 '{options.category}'에 대한 글감 {options.count}개 추천 중...")
+            recommended = generator.generate_topics(
+                category=options.category,
+                count=options.count,
                 reference_items=rss_items,
             )
-            if not topics:
+            if not recommended:
                 print("추천된 글감이 없습니다.")
                 continue
 
+            added = remember_topics(
+                recommended,
+                category=options.category,
+                provider=provider.name,
+                path=topics_path_for(settings.env_file),
+            )
             print("추천 글감 목록:")
-            for idx, topic in enumerate(topics, start=1):
+            for idx, topic in enumerate(recommended, start=1):
                 print(f"  {idx}. {topic}")
+            if added:
+                print(f"추천 글감 {added}개를 기억했습니다. 다음 실행에서 이 제목으로 글을 쓸 수 있습니다.")
+            else:
+                print("추천 글감은 이미 저장되어 있습니다.")
+            topic_jobs = [(topic, options.category) for topic in recommended]
 
-        if args.topics_only:
+        if options.topics_only:
             continue
 
-        for idx, topic in enumerate(topics, start=1):
-            print(f"[{idx}/{len(topics)}] 본문 작성 중: {topic}")
+        for idx, (topic, category) in enumerate(topic_jobs, start=1):
+            print(f"[{idx}/{len(topic_jobs)}] 본문 작성 중: {topic}")
             try:
                 result = generator.generate_and_save_post(
                     topic_title=topic,
-                    category=args.category,
+                    category=category,
                     output_dir=output_dir,
                 )
+                mark_topic_written(topic, category, topics_path_for(settings.env_file))
                 print(f"  -> 저장 완료: {result.output_path}")
             except Exception as exc:
                 print(f"  -> 오류 발생: {exc}", file=sys.stderr)
 
     return 0
+
+
+def run_generate_command(argv: Sequence[str]) -> int:
+    parser = build_generate_parser()
+    args = parser.parse_args(argv)
+
+    if args.count < 1:
+        parser.error("--count는 1 이상이어야 합니다.")
+
+    env_path = ensure_env_initialized()
+    settings = Settings.from_env(env_path=env_path)
+    options = GenerateOptions(
+        provider=args.provider,
+        model=args.model,
+        category=args.category,
+        topic=args.topic,
+        count=args.count,
+        rss_url=args.rss_url,
+        rss_limit=args.rss_limit,
+        output_dir=args.output_dir or settings.output_dir,
+        topics_only=args.topics_only,
+    )
+    return execute_generation(options, settings)
+
+
+def run_interactive_command() -> int:
+    env_path = ensure_env_initialized()
+    settings = Settings.from_env(env_path=env_path)
+
+    def reload_settings() -> Settings:
+        return Settings.from_env(env_path=get_env_file_path())
+
+    def run_config() -> None:
+        run_config_wizard(env_path=get_env_file_path())
+
+    def execute(options: GenerateOptions) -> int:
+        return execute_generation(options, Settings.from_env(env_path=get_env_file_path()))
+
+    def load_saved_topics():
+        latest = Settings.from_env(env_path=get_env_file_path())
+        return load_topics(topics_path_for(latest.env_file))
+
+    return run_interactive_menu(
+        settings=settings,
+        reload_settings=reload_settings,
+        run_config=run_config,
+        load_saved_topics=load_saved_topics,
+        execute=execute,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -292,12 +318,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if raw_args and raw_args[0] == "models":
         return run_models_command(raw_args[1:])
 
-    # 인자 없이 초기 실행 시 .env가 없으면 키 입력 마법사부터 실행
-    if not raw_args and not get_env_file_path().exists():
-        ensure_env_initialized()
-        return 0
+    if not raw_args or raw_args[0] in {"menu", "interactive"}:
+        return run_interactive_command()
 
-    if raw_args and raw_args[0] == "generate":
+    if raw_args[0] == "generate":
         return run_generate_command(raw_args[1:])
 
     return run_generate_command(raw_args)
