@@ -24,7 +24,14 @@ def _settings() -> Settings:
     )
 
 
-def _run(answers: list[str], list_models=None, saved_topics: list[SavedTopic] | None = None):
+def _run(
+    answers: list[str],
+    list_models=None,
+    saved_topics: list[SavedTopic] | None = None,
+    save_settings=None,
+    run_config=None,
+    settings: Settings | None = None,
+):
     executed: list[GenerateOptions] = []
     prompts: list[str] = []
 
@@ -33,11 +40,13 @@ def _run(answers: list[str], list_models=None, saved_topics: list[SavedTopic] | 
         return 0
 
     code = run_interactive_menu(
-        settings=_settings(),
+        settings=settings or _settings(),
         input_fn=lambda prompt: prompts.append(prompt) or answers.pop(0),
         print_fn=lambda _: None,
         list_models=list_models or (lambda provider, keyword: [f"{provider}/model"]),
         load_saved_topics=lambda: list(saved_topics or []),
+        save_settings=save_settings,
+        run_config=run_config,
         execute=execute,
     )
     return code, executed, prompts
@@ -49,83 +58,68 @@ class TestInteractiveMenu(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(executed, [])
 
-    def test_gemini_recommend_then_execute(self) -> None:
-        code, executed, prompts = _run(
-            [
-                "9",
-                "1",
-                "1",
-                "1",
-                "1",
-                "IT/AI",
-                "2",
-                "2",
-                "https://news.hada.io/rss/news",
-                "4",
-                "1",
-                "posts",
-                "1",
-                "0",
-            ]
+    def test_titles_only_uses_environment_settings(self) -> None:
+        settings = _settings()
+        settings = Settings(
+            gemini_api_key=settings.gemini_api_key,
+            gemini_model=settings.gemini_model,
+            nvidia_api_key=settings.nvidia_api_key,
+            nvidia_model=settings.nvidia_model,
+            nvidia_base_url=settings.nvidia_base_url,
+            output_dir="posts",
+            env_file=settings.env_file,
+            category="테크",
+            topic_count=2,
+            rss_url="https://news.hada.io/rss/news",
+            rss_limit=4,
         )
+        code, executed, _ = _run(["3", "1", "0"], settings=settings)
         self.assertEqual(code, 0)
-        self.assertEqual(len(executed), 1)
         options = executed[0]
-        self.assertEqual(options.provider, "gemini")
-        self.assertIsNone(options.model)
-        self.assertEqual(options.category, "IT/AI")
+        self.assertTrue(options.topics_only)
         self.assertIsNone(options.topic)
+        self.assertEqual(options.category, "테크")
         self.assertEqual(options.count, 2)
         self.assertEqual(options.rss_url, "https://news.hada.io/rss/news")
         self.assertEqual(options.rss_limit, 4)
-        self.assertTrue(options.topics_only)
         self.assertEqual(options.output_dir, "posts")
-        self.assertTrue(any("단계" in prompt or prompt == "선택: " for prompt in prompts))
 
-    def test_nvidia_manual_model_and_direct_topic(self) -> None:
-        code, executed, _ = _run(
+    def test_nvidia_model_and_entered_topic_write_post(self) -> None:
+        saved: list[dict[str, str]] = []
+        _, executed, prompts = _run(
             [
                 "1",
                 "2",
                 "3",
                 "meta/llama-3.3-70b-instruct",
                 "2",
-                "파이썬 개발",
+                "1",
                 "데코레이터 한눈에 보기",
-                "",
+                "4",
                 "1",
                 "0",
-            ]
+            ],
+            save_settings=lambda updates: saved.append(updates),
         )
-        self.assertEqual(code, 0)
         options = executed[0]
         self.assertEqual(options.provider, "nvidia")
         self.assertEqual(options.model, "meta/llama-3.3-70b-instruct")
         self.assertEqual(options.topic, "데코레이터 한눈에 보기")
         self.assertFalse(options.topics_only)
-        self.assertEqual(options.output_dir, "output")
         self.assertIsNone(options.rss_url)
+        self.assertEqual(saved, [{"BLOG_PROVIDER": "nvidia", "NVIDIA_MODEL": "meta/llama-3.3-70b-instruct"}])
+        self.assertNotIn("주제 영역 (예: IT/AI, 파이썬 개발): ", prompts)
 
-    def test_both_providers_skip_model_step(self) -> None:
-        _, executed, prompts = _run(
-            [
-                "1",
-                "3",
-                "2",
-                "클라우드",
-                "Docker와 Kubernetes",
-                "",
-                "1",
-                "0",
-            ]
-        )
+    def test_both_providers_skip_model_id(self) -> None:
+        _, executed, prompts = _run(["1", "3", "4", "1", "0"])
         options = executed[0]
         self.assertEqual(options.provider, "both")
         self.assertIsNone(options.model)
-        self.assertEqual(options.topic, "Docker와 Kubernetes")
+        self.assertIsNone(options.topic)
+        self.assertFalse(options.topics_only)
         self.assertNotIn("모델 ID: ", prompts)
 
-    def test_pick_model_from_filtered_list_and_retry(self) -> None:
+    def test_pick_model_from_filtered_list(self) -> None:
         calls: list[tuple[str, str]] = []
 
         def list_models(provider: str, keyword: str) -> list[str]:
@@ -135,85 +129,42 @@ class TestInteractiveMenu(unittest.TestCase):
             return ["qwen/qwen3-next"]
 
         _, executed, _ = _run(
-            [
-                "1",
-                "2",
-                "2",
-                "",
-                "qwen",
-                "1",
-                "2",
-                "AI",
-                "첫 제목",
-                "",
-                "2",
-                "1",
-                "1",
-                "2",
-                "두번째",
-                "최종 제목",
-                "",
-                "1",
-                "0",
-            ],
+            ["1", "2", "2", "", "qwen", "1", "0"],
             list_models=list_models,
         )
-        self.assertEqual(calls[0], ("nvidia", ""))
-        self.assertEqual(calls[1], ("nvidia", "qwen"))
-        self.assertEqual(len(executed), 1)
-        self.assertEqual(executed[0].provider, "gemini")
-        self.assertIsNone(executed[0].model)
-        self.assertEqual(executed[0].topic, "최종 제목")
-
-    def test_model_browser_uses_keyword(self) -> None:
-        seen: list[tuple[str, str]] = []
-
-        def list_models(provider: str, keyword: str) -> list[str]:
-            seen.append((provider, keyword))
-            return [f"{provider}-a", f"{provider}-b"]
-
-        code, executed, _ = _run(["3", "3", "llama", "0"], list_models=list_models)
-        self.assertEqual(code, 0)
+        self.assertEqual(calls, [("nvidia", ""), ("nvidia", "qwen")])
         self.assertEqual(executed, [])
-        self.assertEqual(seen, [("gemini", "llama"), ("nvidia", "llama")])
 
     def test_saved_topics_can_be_selected_for_writing(self) -> None:
         saved = [
             SavedTopic("첫 글감", "IT/AI", "gemini", "2026-12-09T21:00", False),
             SavedTopic("둘째 글감", "파이썬", "nvidia", "2026-12-09T20:00", True),
-            SavedTopic("셋째 글감", "IT/AI", "gemini", "2026-12-09T19:00", False),
+            SavedTopic("셋째 글감", "클라우드", "gemini", "2026-12-09T19:00", False),
         ]
         _, executed, prompts = _run(
-            [
-                "4",
-                "1",
-                "1",
-                "1,3",
-                "",
-                "1",
-                "0",
-            ],
+            ["2", "2", "1,3", "4", "1", "0"],
             saved_topics=saved,
         )
         options = executed[0]
         self.assertEqual(
             options.selected_topics,
-            (("첫 글감", "IT/AI"), ("셋째 글감", "IT/AI")),
+            (("첫 글감", "IT/AI"), ("셋째 글감", "클라우드")),
         )
         self.assertIsNone(options.topic)
         self.assertFalse(options.topics_only)
-        self.assertEqual(options.category, "IT/AI")
+        self.assertEqual(options.category, "IT/AI, 클라우드")
         self.assertNotIn("추천받을 글감 개수 [3]: ", prompts)
 
-    def test_topic_step_can_pick_one_saved_title(self) -> None:
-        saved = [SavedTopic("저장 제목", "개발", "gemini", "2026-12-09T21:10", False)]
-        _, executed, _ = _run(
-            ["1", "2", "1", "3", "1", "drafts", "1", "0"],
-            saved_topics=saved,
-        )
-        self.assertEqual(executed[0].provider, "nvidia")
-        self.assertEqual(executed[0].selected_topics, (("저장 제목", "개발"),))
-        self.assertEqual(executed[0].output_dir, "drafts")
+    def test_settings_menu_opens_config(self) -> None:
+        called = {"count": 0}
+
+        def run_config() -> None:
+            called["count"] += 1
+
+        code, executed, _ = _run(["5", "0"], run_config=run_config)
+        self.assertEqual(code, 0)
+        self.assertEqual(executed, [])
+        self.assertEqual(called["count"], 1)
 
     def test_main_without_args_opens_interactive_menu(self) -> None:
         with patch("main.run_interactive_command", return_value=0) as interactive:

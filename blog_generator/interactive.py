@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .config import Settings
-from .providers import SUPPORTED_PROVIDERS, create_provider, is_text_generation_model
+from .providers import create_provider, is_text_generation_model
 from .topics_store import SavedTopic, load_topics, topics_path_for
 
 InputFn = Callable[[str], str]
@@ -12,6 +12,15 @@ PrintFn = Callable[[str], None]
 ListModelsFn = Callable[[str, str], list[str]]
 ExecuteFn = Callable[["GenerateOptions"], int]
 LoadTopicsFn = Callable[[], list[SavedTopic]]
+SaveSettingsFn = Callable[[dict[str, str]], None]
+
+
+@dataclass
+class _Session:
+    provider: str
+    model: str | None = None
+    topic: str | None = None
+    selected_topics: tuple[tuple[str, str], ...] = ()
 
 _PROVIDER_BY_KEY = {
     "1": "gemini",
@@ -59,37 +68,58 @@ def run_interactive_menu(
     run_config: Callable[[], None] | None = None,
     list_models: ListModelsFn | None = None,
     load_saved_topics: LoadTopicsFn | None = None,
+    save_settings: SaveSettingsFn | None = None,
     execute: ExecuteFn,
 ) -> int:
-    """번호 메뉴로 설정을 고른 뒤 블로그 글 생성을 실행합니다."""
+    """모델과 글감을 고른 뒤 제목만 쓰거나 본문까지 작성합니다."""
     current = settings
     model_lister = list_models or (
         lambda provider_name, keyword: list_provider_models(current, provider_name, keyword)
     )
     topic_loader = load_saved_topics or (lambda: load_topics(topics_path_for(current.env_file)))
+    session = _Session(provider=current.provider if current.provider in _PROVIDER_LABELS else "gemini")
 
     print_fn("")
     print_fn("블로그 글 생성기")
-    print_fn("번호로 단계를 고르면 마지막 확인 후 실행합니다. 0을 입력하면 메인 메뉴로 돌아갑니다.")
+    print_fn("주제, 추천 개수, RSS, 저장 경로, API 키는 환경설정에서 바꿉니다.")
 
     try:
         while True:
-            saved_topics = topic_loader()
-            menu_choices = [
-                ("1", "글 생성 시작"),
-                ("2", "API 키 / 모델 설정"),
-                ("3", "사용 가능한 모델 조회"),
-            ]
-            if saved_topics:
-                menu_choices.append(("4", f"저장해 둔 글감으로 글 작성 ({len(saved_topics)}개)"))
-            menu_choices.append(("0", "종료"))
-            choice = _choose(print_fn, input_fn, "메인 메뉴", menu_choices)
+            _print_status(print_fn, current, session)
+            choice = _choose(
+                print_fn,
+                input_fn,
+                "메인 메뉴",
+                [
+                    ("1", "모델 선택"),
+                    ("2", "글감 입력"),
+                    ("3", "글 제목만 작성"),
+                    ("4", "글까지 작성"),
+                    ("5", "환경설정"),
+                    ("0", "종료"),
+                ],
+            )
             if choice == "0":
                 print_fn("종료합니다.")
                 return 0
+            if choice == "1":
+                _select_model(
+                    print_fn,
+                    input_fn,
+                    current,
+                    session,
+                    model_lister,
+                    save_settings,
+                )
+                if reload_settings is not None and save_settings is not None:
+                    current = reload_settings()
+                continue
             if choice == "2":
+                _edit_topic(print_fn, input_fn, session, topic_loader)
+                continue
+            if choice == "5":
                 if run_config is None:
-                    print_fn("이 화면에서는 설정 변경을 지원하지 않습니다.")
+                    print_fn("이 화면에서는 환경설정을 지원하지 않습니다.")
                     continue
                 run_config()
                 if reload_settings is not None:
@@ -100,19 +130,9 @@ def run_interactive_menu(
                         )
                     )
                 continue
-            if choice == "3":
-                _browse_models(print_fn, input_fn, model_lister)
-                continue
 
-            options = _collect_generate_options(
-                print_fn,
-                input_fn,
-                current,
-                model_lister,
-                topic_loader,
-                preset_topic_mode="saved" if choice == "4" else None,
-            )
-            if options is None:
+            options = _options_for_action(current, session, topics_only=choice == "3")
+            if _confirm(print_fn, input_fn, current, options, "실행") != "run":
                 continue
             execute(options)
             print_fn("")
@@ -123,172 +143,122 @@ def run_interactive_menu(
         return 0
 
 
-def _collect_generate_options(
+def _print_status(print_fn: PrintFn, settings: Settings, session: _Session) -> None:
+    print_fn("")
+    print_fn(f"모델: {_session_model_label(settings, session)}")
+    print_fn(f"글감: {_session_topic_label(session)}")
+    rss = settings.rss_url or "없음"
+    print_fn(
+        f"환경설정: 주제 {settings.category} / 추천 {settings.topic_count}개 / "
+        f"RSS {rss} / 저장 {settings.output_dir}"
+    )
+
+
+def _select_model(
     print_fn: PrintFn,
     input_fn: InputFn,
     settings: Settings,
+    session: _Session,
     list_models: ListModelsFn,
+    save_settings: SaveSettingsFn | None,
+) -> None:
+    provider = _choose_provider(print_fn, input_fn, "모델 선택")
+    if provider is None:
+        return
+    model: str | None = None
+    if provider != "both":
+        picked = _choose_model(print_fn, input_fn, settings, provider, list_models, "모델")
+        if picked is _CANCELLED:
+            return
+        if isinstance(picked, str):
+            model = picked
+    session.provider = provider
+    session.model = model
+    if save_settings is None:
+        return
+    updates = {"BLOG_PROVIDER": provider}
+    if provider == "gemini" and model:
+        updates["GEMINI_MODEL"] = model
+    elif provider == "nvidia" and model:
+        updates["NVIDIA_MODEL"] = model
+    save_settings(updates)
+
+
+def _edit_topic(
+    print_fn: PrintFn,
+    input_fn: InputFn,
+    session: _Session,
     load_saved_topics: LoadTopicsFn,
-    preset_topic_mode: str | None = None,
-) -> GenerateOptions | None:
-    while True:
-        step = 1
-
-        def next_step(text: str) -> str:
-            nonlocal step
-            title = f"단계 {step}. {text}"
-            step += 1
-            return title
-
-        provider = _choose_provider(print_fn, input_fn, next_step("사용할 AI"))
-        if provider is None:
-            return None
-
-        model: str | None = None
-        if provider != "both":
-            model = _choose_model(
-                print_fn,
-                input_fn,
-                settings,
-                provider,
-                list_models,
-                next_step("모델"),
-            )
-            if model is _CANCELLED:
-                return None
-
-        saved_topics = load_saved_topics()
-        topic_choices = [
-            ("1", "AI가 글감을 추천"),
-            ("2", "글감 제목을 직접 입력"),
+) -> None:
+    saved = load_saved_topics()
+    choices = [("1", "제목 직접 입력")]
+    if saved:
+        choices.append(("2", f"저장해 둔 글감에서 선택 ({len(saved)}개)"))
+    choices.extend(
+        [
+            ("3", "입력한 글감 지우기"),
+            ("0", "메인 메뉴"),
         ]
-        if saved_topics:
-            topic_choices.append(("3", f"저장해 둔 글감 ({len(saved_topics)}개)"))
-        topic_choices.append(("0", "메인 메뉴"))
+    )
+    choice = _choose(print_fn, input_fn, "글감 입력", choices)
+    if choice == "0":
+        return
+    if choice == "3":
+        session.topic = None
+        session.selected_topics = ()
+        print_fn("입력한 글감을 지웠습니다.")
+        return
+    if choice == "2":
+        picked = _pick_saved_topics(print_fn, input_fn, saved)
+        if picked:
+            session.topic = None
+            session.selected_topics = picked
+        return
+    title = _read_required(print_fn, input_fn, "글감 제목: ")
+    if title:
+        session.topic = title
+        session.selected_topics = ()
 
-        if preset_topic_mode == "saved":
-            if not saved_topics:
-                print_fn("저장해 둔 글감이 없습니다.")
-                return None
-            topic_mode = "3"
-        else:
-            topic_mode = _choose(print_fn, input_fn, next_step("글감"), topic_choices)
-            if topic_mode == "0":
-                return None
 
-        topic: str | None = None
-        selected_topics: tuple[tuple[str, str], ...] = ()
-        count = 3
-        rss_url: str | None = None
-        rss_limit = 5
-        topics_only = False
-        category = ""
-
-        if topic_mode == "3":
-            selected_topics = _pick_saved_topics(print_fn, input_fn, saved_topics)
-            if selected_topics is None:
-                return None
-            category = ", ".join(dict.fromkeys(item_category for _, item_category in selected_topics))
-        elif topic_mode == "1":
-            print_fn("")
-            print_fn(f"[{next_step('주제 영역')}]")
-            category = _read_required(print_fn, input_fn, "주제 영역 (예: IT/AI, 파이썬 개발): ") or ""
-            if not category:
-                return None
-            print_fn("")
-            print_fn(f"[{next_step('추천 개수')}]")
-            count_text = _read_int(
-                print_fn,
-                input_fn,
-                "추천받을 글감 개수 [3]: ",
-                default=3,
-                label="글감 개수",
-            )
-            if count_text is None:
-                return None
-            count = count_text
-
-            rss_choice = _choose(
-                print_fn,
-                input_fn,
-                next_step("RSS 참고"),
-                [
-                    ("1", "사용하지 않음"),
-                    ("2", "RSS URL 입력"),
-                    ("0", "메인 메뉴"),
-                ],
-            )
-            if rss_choice == "0":
-                return None
-            if rss_choice == "2":
-                rss_url = _read_required(print_fn, input_fn, "RSS URL: ")
-                if rss_url is None:
-                    return None
-                limit_text = _read_int(
-                    print_fn,
-                    input_fn,
-                    "가져올 RSS 항목 수 [5]: ",
-                    default=5,
-                    label="RSS 항목 수",
-                )
-                if limit_text is None:
-                    return None
-                rss_limit = limit_text
-
-            action = _choose(
-                print_fn,
-                input_fn,
-                next_step("실행 내용"),
-                [
-                    ("1", "글감만 추천"),
-                    ("2", "추천 글감으로 본문까지 작성"),
-                    ("0", "메인 메뉴"),
-                ],
-            )
-            if action == "0":
-                return None
-            topics_only = action == "1"
-        elif topic_mode == "2":
-            print_fn("")
-            print_fn(f"[{next_step('주제 영역')}]")
-            category = _read_required(print_fn, input_fn, "주제 영역 (예: IT/AI, 파이썬 개발): ") or ""
-            if not category:
-                return None
-            print_fn("")
-            print_fn(f"[{next_step('글감 제목')}]")
-            topic = _read_required(print_fn, input_fn, "글감 제목: ")
-            if topic is None:
-                return None
-
-        print_fn("")
-        print_fn(f"[{next_step('저장 경로')}]")
-        output_dir = _read_required(
-            print_fn,
-            input_fn,
-            f"저장 경로 [{settings.output_dir}]: ",
-            allow_blank=True,
-            blank_value=settings.output_dir,
-        )
-        if output_dir is None:
-            return None
-
-        options = GenerateOptions(
-            provider=provider,
+def _options_for_action(settings: Settings, session: _Session, *, topics_only: bool) -> GenerateOptions:
+    model = None if session.provider == "both" else session.model
+    if topics_only or (session.topic is None and not session.selected_topics):
+        return GenerateOptions(
+            provider=session.provider,
             model=model,
-            category=category,
-            topic=topic,
-            count=count,
-            rss_url=rss_url,
-            rss_limit=rss_limit,
-            output_dir=output_dir,
+            category=settings.category,
+            topic=None,
+            count=settings.topic_count,
+            rss_url=settings.rss_url,
+            rss_limit=settings.rss_limit,
+            output_dir=settings.output_dir,
             topics_only=topics_only,
-            selected_topics=selected_topics,
         )
-        confirmed = _confirm(print_fn, input_fn, settings, options, next_step("확인"))
-        if confirmed == "run":
-            return options
-        if confirmed == "cancel":
-            return None
+    if session.selected_topics and session.topic is None:
+        categories = list(dict.fromkeys(category for _, category in session.selected_topics))
+        return GenerateOptions(
+            provider=session.provider,
+            model=model,
+            category=", ".join(categories),
+            topic=None,
+            count=settings.topic_count,
+            rss_url=None,
+            rss_limit=settings.rss_limit,
+            output_dir=settings.output_dir,
+            topics_only=False,
+            selected_topics=session.selected_topics,
+        )
+    return GenerateOptions(
+        provider=session.provider,
+        model=model,
+        category=settings.category,
+        topic=session.topic,
+        count=settings.topic_count,
+        rss_url=None,
+        rss_limit=settings.rss_limit,
+        output_dir=settings.output_dir,
+        topics_only=False,
+    )
 
 
 _CANCELLED = object()
@@ -429,6 +399,19 @@ def _pick_model_from_list(
         print_fn("올바른 번호를 입력하세요.")
 
 
+def _session_model_label(settings: Settings, session: _Session) -> str:
+    if session.provider == "both":
+        return f"Gemini {settings.gemini_model} / NVIDIA {settings.nvidia_model}"
+    model = session.model or (settings.gemini_model if session.provider == "gemini" else settings.nvidia_model)
+    return f"{_PROVIDER_LABELS[session.provider]} / {model}"
+
+
+def _session_topic_label(session: _Session) -> str:
+    if session.selected_topics:
+        return " / ".join(title for title, _ in session.selected_topics)
+    return session.topic or "없음 (글 제목만 작성 시 AI가 추천)"
+
+
 def _confirm(
     print_fn: PrintFn,
     input_fn: InputFn,
@@ -466,15 +449,12 @@ def _confirm(
         input_fn,
         title,
         [
-            ("1", "이 설정으로 실행"),
-            ("2", "처음부터 다시 입력"),
-            ("0", "메인 메뉴"),
+            ("1", "실행"),
+            ("0", "취소"),
         ],
     )
     if choice == "1":
         return "run"
-    if choice == "2":
-        return "retry"
     return "cancel"
 
 
@@ -486,37 +466,6 @@ def _model_label(settings: Settings, options: GenerateOptions) -> str:
     if options.provider == "gemini":
         return settings.gemini_model
     return settings.nvidia_model
-
-
-def _browse_models(print_fn: PrintFn, input_fn: InputFn, list_models: ListModelsFn) -> None:
-    choice = _choose(
-        print_fn,
-        input_fn,
-        "모델 조회",
-        [
-            ("1", "Gemini"),
-            ("2", "Build NVIDIA"),
-            ("3", "둘 다"),
-            ("0", "메인 메뉴"),
-        ],
-    )
-    if choice == "0":
-        return
-    providers = list(SUPPORTED_PROVIDERS) if choice == "3" else [_PROVIDER_BY_KEY[choice]]
-    keyword = input_fn("필터 키워드 (Enter는 전체): ").strip()
-    for provider_name in providers:
-        print_fn("")
-        print_fn(f"=== [{_PROVIDER_LABELS[provider_name]}] 사용 가능한 모델 ===")
-        try:
-            models = list_models(provider_name, keyword)
-        except Exception as exc:
-            print_fn(f"모델 목록 조회 실패: {exc}")
-            continue
-        if not models:
-            print_fn("조건에 맞는 모델이 없습니다.")
-            continue
-        for model_id in models:
-            print_fn(f"  - {model_id}")
 
 
 def _choose(
@@ -554,22 +503,3 @@ def _read_required(
         if allow_blank:
             return blank_value
         print_fn("값을 입력하세요. 0을 입력하면 메인 메뉴로 돌아갑니다.")
-
-
-def _read_int(
-    print_fn: PrintFn,
-    input_fn: InputFn,
-    prompt: str,
-    *,
-    default: int,
-    label: str,
-) -> int | None:
-    while True:
-        value = input_fn(prompt).strip()
-        if value == "0":
-            return None
-        if not value:
-            return default
-        if value.isdigit() and int(value) >= 1:
-            return int(value)
-        print_fn(f"{label}는 1 이상의 숫자여야 합니다.")

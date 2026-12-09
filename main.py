@@ -11,6 +11,7 @@ from blog_generator.config import (
     mask_secret,
     read_env_values,
     run_config_wizard,
+    save_env_values,
 )
 from blog_generator.generator import BlogGenerator
 from blog_generator.interactive import GenerateOptions, run_interactive_menu
@@ -137,6 +138,11 @@ def run_config_command(argv: Sequence[str]) -> int:
         print(f"  GEMINI_MODEL   : {values.get('GEMINI_MODEL', '(기본값)')}")
         print(f"  NVIDIA_API_KEY : {mask_secret(values.get('NVIDIA_API_KEY'))}")
         print(f"  NVIDIA_MODEL   : {values.get('NVIDIA_MODEL', '(기본값)')}")
+        print(f"  BLOG_PROVIDER  : {values.get('BLOG_PROVIDER', 'gemini')}")
+        print(f"  BLOG_CATEGORY  : {values.get('BLOG_CATEGORY', 'IT/AI')}")
+        print(f"  TOPIC_COUNT    : {values.get('TOPIC_COUNT', '3')}")
+        print(f"  RSS_URL        : {values.get('RSS_URL') or '없음'}")
+        print(f"  RSS_LIMIT      : {values.get('RSS_LIMIT', '5')}")
         print(f"  OUTPUT_DIR     : {values.get('OUTPUT_DIR', 'output')}")
         return 0
 
@@ -300,11 +306,18 @@ def run_interactive_command() -> int:
         latest = Settings.from_env(env_path=get_env_file_path())
         return load_topics(topics_path_for(latest.env_file))
 
+    def save_preferences(updates: dict[str, str]) -> None:
+        path = get_env_file_path()
+        values = read_env_values(path)
+        values.update(updates)
+        save_env_values(values, path)
+
     return run_interactive_menu(
         settings=settings,
         reload_settings=reload_settings,
         run_config=run_config,
         load_saved_topics=load_saved_topics,
+        save_settings=save_preferences,
         execute=execute,
     )
 

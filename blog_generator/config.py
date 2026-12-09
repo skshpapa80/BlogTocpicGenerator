@@ -14,6 +14,10 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_OUTPUT_DIR = "output"
+DEFAULT_PROVIDER = "gemini"
+DEFAULT_CATEGORY = "IT/AI"
+DEFAULT_TOPIC_COUNT = 3
+DEFAULT_RSS_LIMIT = 5
 
 
 def get_env_file_path() -> Path:
@@ -60,6 +64,11 @@ def save_env_values(values: dict[str, str], env_path: Path | None = None) -> Pat
         "NVIDIA_MODEL",
         "NVIDIA_BASE_URL",
         "OUTPUT_DIR",
+        "BLOG_PROVIDER",
+        "BLOG_CATEGORY",
+        "TOPIC_COUNT",
+        "RSS_URL",
+        "RSS_LIMIT",
     ]
     lines: list[str] = []
     written: set[str] = set()
@@ -107,13 +116,34 @@ def run_config_wizard(
         f"NVIDIA_MODEL [{nvidia_model_existing}]: "
     ).strip()
 
+    category_existing = existing.get("BLOG_CATEGORY", DEFAULT_CATEGORY)
+    count_existing = existing.get("TOPIC_COUNT", str(DEFAULT_TOPIC_COUNT))
+    rss_existing = existing.get("RSS_URL", "")
+    rss_limit_existing = existing.get("RSS_LIMIT", str(DEFAULT_RSS_LIMIT))
+    output_existing = existing.get("OUTPUT_DIR", DEFAULT_OUTPUT_DIR)
+    provider_existing = existing.get("BLOG_PROVIDER", DEFAULT_PROVIDER)
+
+    category_input = input_fn(f"주제 영역 [{category_existing}]: ").strip()
+    count_input = input_fn(f"추천 글감 개수 [{count_existing}]: ").strip()
+    rss_input = input_fn(f"RSS URL [{rss_existing or '없음'}] (- 입력 시 해제): ").strip()
+    rss_limit_input = input_fn(f"RSS 항목 수 [{rss_limit_existing}]: ").strip()
+    output_input = input_fn(f"저장 경로 [{output_existing}]: ").strip()
+
     updated = dict(existing)
     updated["GEMINI_API_KEY"] = gemini_input or gemini_existing
     updated["NVIDIA_API_KEY"] = nvidia_input or nvidia_existing
     updated["GEMINI_MODEL"] = gemini_model_input or gemini_model_existing
     updated["NVIDIA_MODEL"] = nvidia_model_input or nvidia_model_existing
+    updated["BLOG_PROVIDER"] = provider_existing if provider_existing in {"gemini", "nvidia", "both"} else DEFAULT_PROVIDER
+    updated["BLOG_CATEGORY"] = category_input or category_existing or DEFAULT_CATEGORY
+    updated["TOPIC_COUNT"] = _stored_positive_int(count_input, count_existing, DEFAULT_TOPIC_COUNT)
+    if rss_input == "-":
+        updated["RSS_URL"] = ""
+    else:
+        updated["RSS_URL"] = rss_existing if not rss_input else rss_input
+    updated["RSS_LIMIT"] = _stored_positive_int(rss_limit_input, rss_limit_existing, DEFAULT_RSS_LIMIT)
+    updated["OUTPUT_DIR"] = output_input or output_existing or DEFAULT_OUTPUT_DIR
     updated.setdefault("NVIDIA_BASE_URL", DEFAULT_NVIDIA_BASE_URL)
-    updated.setdefault("OUTPUT_DIR", DEFAULT_OUTPUT_DIR)
 
     saved_path = save_env_values(updated, env_path=path)
     # 현재 프로세스 환경 변수에도 즉시 반영
@@ -144,6 +174,11 @@ class Settings:
     nvidia_base_url: str
     output_dir: str
     env_file: Path
+    provider: str = DEFAULT_PROVIDER
+    category: str = DEFAULT_CATEGORY
+    topic_count: int = DEFAULT_TOPIC_COUNT
+    rss_url: str | None = None
+    rss_limit: int = DEFAULT_RSS_LIMIT
 
     @classmethod
     def from_env(cls, env_path: Path | None = None) -> "Settings":
@@ -158,4 +193,29 @@ class Settings:
             nvidia_base_url=os.getenv("NVIDIA_BASE_URL", DEFAULT_NVIDIA_BASE_URL),
             output_dir=os.getenv("OUTPUT_DIR", DEFAULT_OUTPUT_DIR),
             env_file=path,
+            provider=_provider_or_default(os.getenv("BLOG_PROVIDER")),
+            category=os.getenv("BLOG_CATEGORY", DEFAULT_CATEGORY) or DEFAULT_CATEGORY,
+            topic_count=_positive_int(os.getenv("TOPIC_COUNT"), DEFAULT_TOPIC_COUNT),
+            rss_url=os.getenv("RSS_URL") or None,
+            rss_limit=_positive_int(os.getenv("RSS_LIMIT"), DEFAULT_RSS_LIMIT),
         )
+
+
+def _provider_or_default(value: str | None) -> str:
+    if value in {"gemini", "nvidia", "both"}:
+        return value
+    return DEFAULT_PROVIDER
+
+
+def _positive_int(value: str | None, default: int) -> int:
+    if value and value.isdigit() and int(value) >= 1:
+        return int(value)
+    return default
+
+
+def _stored_positive_int(raw: str, existing: str, default: int) -> str:
+    if not raw:
+        return existing if existing.isdigit() and int(existing) >= 1 else str(default)
+    if raw.isdigit() and int(raw) >= 1:
+        return raw
+    return existing if existing.isdigit() and int(existing) >= 1 else str(default)

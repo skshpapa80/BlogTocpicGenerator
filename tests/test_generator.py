@@ -207,7 +207,7 @@ class TestExternalEnvConfig(unittest.TestCase):
             env_path = Path(tmpdir) / "external_cfg" / ".env"
 
             # 1차 실행: 신규 생성
-            inputs_first = iter(["gemini-key-1234", "nvapi-key-5678", "", ""])
+            inputs_first = iter(["gemini-key-1234", "nvapi-key-5678", "", "", "", "", "", "", ""])
             saved = run_config_wizard(
                 env_path=env_path,
                 input_fn=lambda _: next(inputs_first),
@@ -220,9 +220,13 @@ class TestExternalEnvConfig(unittest.TestCase):
             self.assertEqual(values["GEMINI_API_KEY"], "gemini-key-1234")
             self.assertEqual(values["NVIDIA_API_KEY"], "nvapi-key-5678")
             self.assertEqual(values["GEMINI_MODEL"], "gemini-3.5-flash-lite")
+            self.assertEqual(values["BLOG_CATEGORY"], "IT/AI")
+            self.assertEqual(values["TOPIC_COUNT"], "3")
+            self.assertEqual(values["RSS_URL"], "")
+            self.assertEqual(values["OUTPUT_DIR"], "output")
 
-            # 2차 실행: Enter 입력 시 기존 값 유지, NVIDIA 모델만 변경
-            inputs_second = iter(["", "", "", "qwen/qwen2.5-72b-instruct"])
+            # 2차 실행: Enter 입력 시 기존 값 유지, 모델과 글 설정을 바꿉니다.
+            inputs_second = iter(["", "", "", "qwen/qwen2.5-72b-instruct", "파이썬", "4", "-", "8", "posts"])
             run_config_wizard(
                 env_path=env_path,
                 input_fn=lambda _: next(inputs_second),
@@ -232,6 +236,11 @@ class TestExternalEnvConfig(unittest.TestCase):
             self.assertEqual(updated["GEMINI_API_KEY"], "gemini-key-1234")
             self.assertEqual(updated["NVIDIA_API_KEY"], "nvapi-key-5678")
             self.assertEqual(updated["NVIDIA_MODEL"], "qwen/qwen2.5-72b-instruct")
+            self.assertEqual(updated["BLOG_CATEGORY"], "파이썬")
+            self.assertEqual(updated["TOPIC_COUNT"], "4")
+            self.assertEqual(updated["RSS_URL"], "")
+            self.assertEqual(updated["RSS_LIMIT"], "8")
+            self.assertEqual(updated["OUTPUT_DIR"], "posts")
 
     def test_ensure_env_initialized_runs_only_when_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -249,7 +258,7 @@ class TestExternalEnvConfig(unittest.TestCase):
                 print_fn=lambda _: None,
             )
             self.assertTrue(env_path.exists())
-            self.assertEqual(called["count"], 4)
+            self.assertEqual(called["count"], 9)
 
             # 이미 존재하므로 마법사 건너뜀
             ensure_env_initialized(
@@ -257,7 +266,7 @@ class TestExternalEnvConfig(unittest.TestCase):
                 input_fn=fake_input,
                 print_fn=lambda _: None,
             )
-            self.assertEqual(called["count"], 4)
+            self.assertEqual(called["count"], 9)
 
 
 if __name__ == "__main__":
