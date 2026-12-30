@@ -28,7 +28,15 @@ from blog_generator.prompts import (
 from blog_generator.providers import create_provider
 from blog_generator.providers.base import LLMProvider
 from blog_generator.providers.nvidia_provider import NvidiaProvider
-from blog_generator.storage import sanitize_filename, save_markdown_post
+from blog_generator.storage import (
+    convert_markdown_file,
+    convert_markdown_target,
+    markdown_to_html_document,
+    sanitize_filename,
+    save_html_post,
+    save_markdown_post,
+)
+from main import build_generate_parser, run_convert_command
 
 
 class FakeProvider(LLMProvider):
@@ -60,8 +68,22 @@ class TestPromptsAndParsing(unittest.TestCase):
         )
         self.assertIn("제목(글감): 파이썬 비동기 프로그래밍 입문", prompt)
         self.assertIn("주제 영역: 파이썬 개발", prompt)
-        self.assertIn("800~1400자 내외", prompt)
-        self.assertIn("도입-본문(소제목 3~6개)-마무리", prompt)
+        self.assertIn("2,500~3,500자 내외", prompt)
+        self.assertIn("도입-본문(소제목 4~6개)-마무리", prompt)
+
+        short_prompt = build_post_user_prompt(
+            topic_title="파이썬 비동기 프로그래밍 입문",
+            category="파이썬 개발",
+            length="short",
+        )
+        self.assertIn("1,000~1,500자 내외", short_prompt)
+
+        long_prompt = build_post_user_prompt(
+            topic_title="파이썬 비동기 프로그래밍 입문",
+            category="파이썬 개발",
+            length="long",
+        )
+        self.assertIn("3,500~5,000자 내외", long_prompt)
 
     def test_parse_topic_lines_cleans_bullets_numbers_and_quotes(self) -> None:
         raw = """
@@ -117,6 +139,76 @@ class TestStorage(unittest.TestCase):
             self.assertEqual(second.name, "20261202_210000_gemini_테스트_글감_2.md")
             self.assertEqual(first.read_text(encoding="utf-8"), "# 첫 글\n\n본문\n")
 
+    def test_markdown_to_html_document_renders_blog_elements(self) -> None:
+        md = (
+            "# 테스트 <제목>\n\n"
+            "## 핵심 정리\n\n"
+            "> 중요한 인용구입니다.\n\n"
+            "| 항목 | 설명 |\n"
+            "| --- | --- |\n"
+            "| Python | **강력함** |\n\n"
+            "- 항목 1\n"
+            "- 항목 2\n"
+        )
+        doc = markdown_to_html_document(md, title="테스트 <제목>")
+        self.assertIn("<!DOCTYPE html>", doc)
+        self.assertIn("<title>테스트 &lt;제목&gt;</title>", doc)
+        self.assertIn("<h1>테스트", doc)
+        self.assertIn("<h2>핵심 정리</h2>", doc)
+        self.assertIn("<blockquote>", doc)
+        self.assertIn("<table>", doc)
+        self.assertIn("<strong>강력함</strong>", doc)
+        self.assertIn("<li>항목 1</li>", doc)
+
+    def test_save_html_post_creates_html_file_and_handles_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "output"
+            first = save_html_post(
+                content="# 첫 글\n\n본문",
+                topic_title="HTML 테스트",
+                output_dir=out_dir,
+                provider_name="gemini",
+                timestamp="20261230_230000",
+            )
+            second = save_html_post(
+                content="# 두 번째 글\n\n본문",
+                topic_title="HTML 테스트",
+                output_dir=out_dir,
+                provider_name="gemini",
+                timestamp="20261230_230000",
+            )
+            self.assertTrue(first.exists())
+            self.assertTrue(second.exists())
+            self.assertEqual(first.name, "20261230_230000_gemini_HTML_테스트.html")
+            self.assertEqual(second.name, "20261230_230000_gemini_HTML_테스트_2.html")
+            html_text = first.read_text(encoding="utf-8")
+            self.assertIn("<!DOCTYPE html>", html_text)
+            self.assertIn("<h1>첫 글</h1>", html_text)
+
+    def test_convert_markdown_file_and_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_dir = Path(tmpdir) / "posts"
+            src_dir.mkdir()
+            md1 = src_dir / "post1.md"
+            md2 = src_dir / "post2.md"
+            md1.write_text("# 첫 번째 포스트\n\n내용 **1**", encoding="utf-8")
+            md2.write_text("제목 없는 본문\n\n- 항목", encoding="utf-8")
+
+            single_html = convert_markdown_file(md1)
+            self.assertEqual(single_html, src_dir / "post1.html")
+            self.assertIn("<title>첫 번째 포스트</title>", single_html.read_text(encoding="utf-8"))
+
+            out_dir = Path(tmpdir) / "html_out"
+            converted = convert_markdown_target(src_dir, output_dir=out_dir)
+            self.assertEqual(len(converted), 2)
+            self.assertTrue((out_dir / "post1.html").exists())
+            self.assertTrue((out_dir / "post2.html").exists())
+            self.assertIn("<title>post2</title>", (out_dir / "post2.html").read_text(encoding="utf-8"))
+
+            # CLI convert 서브커맨드 검증
+            exit_code = run_convert_command([str(md1), "--output-dir", str(out_dir)])
+            self.assertEqual(exit_code, 0)
+
 
 class TestBlogGeneratorAndProviders(unittest.TestCase):
     def test_two_stage_generation_and_save(self) -> None:
@@ -143,6 +235,35 @@ class TestBlogGeneratorAndProviders(unittest.TestCase):
             assert result.output_path is not None
             self.assertTrue(result.output_path.exists())
             self.assertIn("# 초보자를 위한 LLM API 선택 가이드", result.output_path.read_text(encoding="utf-8"))
+
+    def test_generate_and_save_post_with_convert_html(self) -> None:
+        provider = FakeProvider(
+            responses=["# 블로그 HTML 변환 테스트\n\n## 소제목\n본문 **강조** 내용입니다."]
+        )
+        generator = BlogGenerator(provider)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = generator.generate_and_save_post(
+                topic_title="블로그 HTML 변환 테스트",
+                category="IT/AI",
+                output_dir=tmpdir,
+                convert_html=True,
+            )
+            self.assertIsNotNone(result.output_path)
+            assert result.output_path is not None
+            self.assertEqual(result.output_path.suffix, ".html")
+            self.assertTrue(result.output_path.exists())
+            html_text = result.output_path.read_text(encoding="utf-8")
+            self.assertIn("<h1>블로그 HTML 변환 테스트</h1>", html_text)
+            self.assertIn("<strong>강조</strong>", html_text)
+
+    def test_cli_convert_flag_parsing(self) -> None:
+        parser = build_generate_parser()
+        default_args = parser.parse_args(["--category", "IT/AI"])
+        self.assertFalse(default_args.convert)
+
+        convert_args = parser.parse_args(["--category", "IT/AI", "--convert"])
+        self.assertTrue(convert_args.convert)
 
     def test_create_provider_validates_keys_and_names(self) -> None:
         empty_settings = Settings(

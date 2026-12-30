@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from .config import Settings
 from .providers import create_provider, is_text_generation_model
+from .storage import convert_markdown_file
 from .topics_store import SavedTopic, load_topics, topics_path_for
 
 InputFn = Callable[[str], str]
@@ -21,6 +23,7 @@ class _Session:
     model: str | None = None
     topic: str | None = None
     selected_topics: tuple[tuple[str, str], ...] = ()
+    convert_html: bool = False
 
 _PROVIDER_BY_KEY = {
     "1": "gemini",
@@ -47,6 +50,8 @@ class GenerateOptions:
     output_dir: str
     topics_only: bool
     selected_topics: tuple[tuple[str, str], ...] = ()
+    length: str = "medium"
+    convert_html: bool = False
 
 
 def list_provider_models(settings: Settings, provider_name: str, keyword: str = "") -> list[str]:
@@ -77,7 +82,10 @@ def run_interactive_menu(
         lambda provider_name, keyword: list_provider_models(current, provider_name, keyword)
     )
     topic_loader = load_saved_topics or (lambda: load_topics(topics_path_for(current.env_file)))
-    session = _Session(provider=current.provider if current.provider in _PROVIDER_LABELS else "gemini")
+    session = _Session(
+        provider=current.provider if current.provider in _PROVIDER_LABELS else "gemini",
+        convert_html=current.output_format == "html",
+    )
 
     print_fn("")
     print_fn("블로그 글 생성기")
@@ -96,6 +104,8 @@ def run_interactive_menu(
                     ("3", "글 제목만 작성"),
                     ("4", "글까지 작성"),
                     ("5", "환경설정"),
+                    ("6", "출력 형식 선택 (MD / HTML)"),
+                    ("7", "기존 MD 파일 HTML 변환"),
                     ("0", "종료"),
                 ],
             )
@@ -130,6 +140,14 @@ def run_interactive_menu(
                         )
                     )
                 continue
+            if choice == "6":
+                _select_output_format(print_fn, input_fn, session, save_settings)
+                if reload_settings is not None and save_settings is not None:
+                    current = reload_settings()
+                continue
+            if choice == "7":
+                _convert_existing_markdown(print_fn, input_fn, current.output_dir)
+                continue
 
             options = _options_for_action(current, session, topics_only=choice == "3")
             if _confirm(print_fn, input_fn, current, options, "실행") != "run":
@@ -147,11 +165,73 @@ def _print_status(print_fn: PrintFn, settings: Settings, session: _Session) -> N
     print_fn("")
     print_fn(f"모델: {_session_model_label(settings, session)}")
     print_fn(f"글감: {_session_topic_label(session)}")
+    fmt_label = "HTML (.html)" if session.convert_html else "Markdown (.md)"
     rss = settings.rss_url or "없음"
     print_fn(
         f"환경설정: 주제 {settings.category} / 추천 {settings.topic_count}개 / "
-        f"RSS {rss} / 저장 {settings.output_dir}"
+        f"RSS {rss} / 저장 {settings.output_dir} / 형식 {fmt_label}"
     )
+
+
+def _select_output_format(
+    print_fn: PrintFn,
+    input_fn: InputFn,
+    session: _Session,
+    save_settings: SaveSettingsFn | None,
+) -> None:
+    choice = _choose(
+        print_fn,
+        input_fn,
+        "출력 형식 선택",
+        [
+            ("1", "Markdown (.md)"),
+            ("2", "HTML (.html) - 브라우저에서 열어 블로그 에디터에 복사·붙여넣기용"),
+            ("0", "메인 메뉴"),
+        ],
+    )
+    if choice == "0":
+        return
+    session.convert_html = choice == "2"
+    fmt_value = "html" if session.convert_html else "md"
+    if save_settings is not None:
+        save_settings({"OUTPUT_FORMAT": fmt_value})
+    label = "HTML (.html)" if session.convert_html else "Markdown (.md)"
+    print_fn(f"출력 형식을 {label}로 변경했습니다.")
+
+
+def _convert_existing_markdown(
+    print_fn: PrintFn,
+    input_fn: InputFn,
+    output_dir: str,
+) -> None:
+    out_path = Path(output_dir)
+    md_files = (
+        sorted(out_path.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if out_path.exists()
+        else []
+    )
+    if not md_files:
+        print_fn(f"변환할 마크다운(.md) 파일이 없습니다: {out_path}")
+        return
+
+    print_fn("")
+    print_fn(f"[변환할 MD 파일 선택 ({out_path})]")
+    for index, md_file in enumerate(md_files, start=1):
+        print_fn(f"  {index}. {md_file.name}")
+    print_fn("  0. 메인 메뉴")
+
+    while True:
+        raw = input_fn("번호 (여러 개는 1,3 / 전체는 a): ").strip()
+        if raw == "0":
+            return
+        indexes = _parse_topic_selection(raw, len(md_files))
+        if indexes is None:
+            print_fn("목록에 있는 번호를 입력하세요. 여러 개는 쉼표로 구분합니다.")
+            continue
+        for idx in indexes:
+            html_path = convert_markdown_file(md_files[idx])
+            print_fn(f"  -> 변환 완료: {html_path}")
+        return
 
 
 def _select_model(
@@ -233,6 +313,7 @@ def _options_for_action(settings: Settings, session: _Session, *, topics_only: b
             rss_limit=settings.rss_limit,
             output_dir=settings.output_dir,
             topics_only=topics_only,
+            convert_html=session.convert_html,
         )
     if session.selected_topics and session.topic is None:
         categories = list(dict.fromkeys(category for _, category in session.selected_topics))
@@ -247,6 +328,7 @@ def _options_for_action(settings: Settings, session: _Session, *, topics_only: b
             output_dir=settings.output_dir,
             topics_only=False,
             selected_topics=session.selected_topics,
+            convert_html=session.convert_html,
         )
     return GenerateOptions(
         provider=session.provider,
@@ -258,6 +340,7 @@ def _options_for_action(settings: Settings, session: _Session, *, topics_only: b
         rss_limit=settings.rss_limit,
         output_dir=settings.output_dir,
         topics_only=False,
+        convert_html=session.convert_html,
     )
 
 
@@ -441,6 +524,7 @@ def _confirm(
     if options.rss_url:
         print_fn(f"RSS 항목   : {options.rss_limit}")
     print_fn(f"작업       : {action_label}")
+    print_fn(f"출력 형식  : {'HTML (.html)' if options.convert_html else 'Markdown (.md)'}")
     print_fn(f"저장 경로  : {options.output_dir}")
     print_fn("---------------------")
 

@@ -37,7 +37,7 @@ class NvidiaProvider(LLMProvider):
                 {"role": "user", "content": user_prompt},
             ],
             temperature=temperature,
-            max_tokens=2048,
+            max_tokens=6144,
             stream=False,
         )
         content = (completion.choices[0].message.content or "").strip()

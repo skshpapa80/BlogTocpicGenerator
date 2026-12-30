@@ -14,6 +14,7 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_OUTPUT_DIR = "output"
+DEFAULT_OUTPUT_FORMAT = "md"
 DEFAULT_PROVIDER = "gemini"
 DEFAULT_CATEGORY = "IT/AI"
 DEFAULT_TOPIC_COUNT = 3
@@ -64,6 +65,7 @@ def save_env_values(values: dict[str, str], env_path: Path | None = None) -> Pat
         "NVIDIA_MODEL",
         "NVIDIA_BASE_URL",
         "OUTPUT_DIR",
+        "OUTPUT_FORMAT",
         "BLOG_PROVIDER",
         "BLOG_CATEGORY",
         "TOPIC_COUNT",
@@ -179,6 +181,7 @@ class Settings:
     topic_count: int = DEFAULT_TOPIC_COUNT
     rss_url: str | None = None
     rss_limit: int = DEFAULT_RSS_LIMIT
+    output_format: str = DEFAULT_OUTPUT_FORMAT
 
     @classmethod
     def from_env(cls, env_path: Path | None = None) -> "Settings":
@@ -198,6 +201,7 @@ class Settings:
             topic_count=_positive_int(os.getenv("TOPIC_COUNT"), DEFAULT_TOPIC_COUNT),
             rss_url=os.getenv("RSS_URL") or None,
             rss_limit=_positive_int(os.getenv("RSS_LIMIT"), DEFAULT_RSS_LIMIT),
+            output_format=_output_format_or_default(os.getenv("OUTPUT_FORMAT")),
         )
 
 
@@ -205,6 +209,13 @@ def _provider_or_default(value: str | None) -> str:
     if value in {"gemini", "nvidia", "both"}:
         return value
     return DEFAULT_PROVIDER
+
+
+def _output_format_or_default(value: str | None) -> str:
+    normalized = (value or "").strip().lower()
+    if normalized in {"md", "html"}:
+        return normalized
+    return DEFAULT_OUTPUT_FORMAT
 
 
 def _positive_int(value: str | None, default: int) -> int:

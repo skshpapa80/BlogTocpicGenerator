@@ -166,6 +166,37 @@ class TestInteractiveMenu(unittest.TestCase):
         self.assertEqual(executed, [])
         self.assertEqual(called["count"], 1)
 
+    def test_select_output_format_html_and_save(self) -> None:
+        saved: list[dict[str, str]] = []
+        code, executed, _ = _run(
+            ["6", "2", "4", "1", "0"],
+            save_settings=lambda updates: saved.append(updates),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(saved, [{"OUTPUT_FORMAT": "html"}])
+        self.assertTrue(executed[0].convert_html)
+
+    def test_convert_existing_md_files_from_menu(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "output"
+            out_dir.mkdir()
+            (out_dir / "sample1.md").write_text("# 샘플 1\n\n내용", encoding="utf-8")
+            (out_dir / "sample2.md").write_text("# 샘플 2\n\n내용", encoding="utf-8")
+            settings = Settings(
+                gemini_api_key="gemini-key",
+                gemini_model="gemini-test",
+                nvidia_api_key="nvidia-key",
+                nvidia_model="nvidia/test",
+                nvidia_base_url="https://integrate.api.nvidia.com/v1",
+                output_dir=str(out_dir),
+                env_file=Path(tmp) / ".env",
+            )
+            code, executed, _ = _run(["7", "a", "0"], settings=settings)
+            self.assertEqual(code, 0)
+            self.assertEqual(executed, [])
+            self.assertTrue((out_dir / "sample1.html").exists())
+            self.assertTrue((out_dir / "sample2.html").exists())
+
     def test_main_without_args_opens_interactive_menu(self) -> None:
         with patch("main.run_interactive_command", return_value=0) as interactive:
             from main import main

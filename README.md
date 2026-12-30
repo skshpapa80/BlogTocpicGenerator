@@ -108,4 +108,19 @@ AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다.
 .\.venv\Scripts\python main.py --provider gemini --category "개발자 커리어" --count 5 --topics-only
 ```
 
-생성된 마크다운 파일은 기본적으로 `output/` 폴더에 `YYYYMMDD_HHMMSS_{provider}_{제목}.md` 형식으로 저장됩니다.
+### 6. HTML 파일로 생성 및 기존 MD 파일 변환 (`--convert`, `convert`)
+마크다운을 지원하지 않는 블로그 에디터(네이버 블로그 등)에 바로 복사·붙여넣기할 수 있도록 `.md` 대신 `.html` 파일로 생성하거나, 이미 만들어 둔 `.md` 파일을 `.html`로 변환할 수 있습니다:
+```powershell
+# 생성 시 바로 HTML(.html) 파일로 저장
+.\.venv\Scripts\python main.py --provider gemini --category "IT/AI" --count 2 --convert
+
+# 기존 output/ 폴더의 모든 .md 파일을 .html로 일괄 변환
+.\.venv\Scripts\python main.py convert
+
+# 특정 .md 파일 하나만 변환
+.\.venv\Scripts\python main.py convert output\파일명.md
+```
+
+대화형 메뉴(`.\.venv\Scripts\python main.py`)에서도 **6번(출력 형식 선택)**으로 기본 형식을 MD/HTML로 전환하거나, **7번(기존 MD 파일 HTML 변환)**으로 저장된 `.md` 파일을 골라 바로 변환할 수 있습니다.
+
+생성된 파일은 기본적으로 `output/` 폴더에 `YYYYMMDD_HHMMSS_{provider}_{제목}.md` (또는 HTML 모드 시 `.html`) 형식으로 저장됩니다.

@@ -15,6 +15,7 @@ httpcore2==2.17.0
 httpx2==2.17.0
 idna==3.20
 jiter==0.19.0
+Markdown==3.11.5
 openai==3.62.2
 pyasn1==0.6.5
 pyasn1_modules==0.4.2

@@ -17,6 +17,7 @@ from blog_generator.generator import BlogGenerator
 from blog_generator.interactive import GenerateOptions, run_interactive_menu
 from blog_generator.providers import SUPPORTED_PROVIDERS, create_provider, is_text_generation_model
 from blog_generator.rss import fetch_rss_items
+from blog_generator.storage import convert_markdown_target
 from blog_generator.topics_store import load_topics, mark_topic_written, remember_topics, topics_path_for
 
 
@@ -53,6 +54,25 @@ def build_models_parser() -> argparse.ArgumentParser:
         "--all",
         action="store_true",
         help="가드레일/임베딩 등 특수 목적 모델까지 모두 포함해서 출력합니다.",
+    )
+    return parser
+
+
+def build_convert_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="main.py convert",
+        description="기존 마크다운(.md) 파일 또는 폴더 내 모든 .md 파일을 HTML(.html) 파일로 변환합니다.",
+    )
+    parser.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        help="변환할 .md 파일 또는 폴더 경로 (생략 시 기본 저장 폴더 사용)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=None,
+        help="변환된 .html 파일을 저장할 폴더 (생략 시 원본 파일과 같은 폴더에 저장)",
     )
     return parser
 
@@ -114,6 +134,17 @@ def build_generate_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="글감만 추천받고 본문 작성은 건너뜁니다.",
     )
+    parser.add_argument(
+        "--length",
+        choices=["short", "medium", "long"],
+        default="medium",
+        help="목표 글 분량 (short: 1,000~1,500자, medium: 2,500~3,500자, long: 3,500~5,000자 / 기본값: medium)",
+    )
+    parser.add_argument(
+        "--convert",
+        action="store_true",
+        help="마크다운(.md) 대신 브라우저에서 열어 복사·붙여넣기할 수 있는 HTML(.html) 파일로 저장합니다.",
+    )
     return parser
 
 
@@ -144,6 +175,7 @@ def run_config_command(argv: Sequence[str]) -> int:
         print(f"  RSS_URL        : {values.get('RSS_URL') or '없음'}")
         print(f"  RSS_LIMIT      : {values.get('RSS_LIMIT', '5')}")
         print(f"  OUTPUT_DIR     : {values.get('OUTPUT_DIR', 'output')}")
+        print(f"  OUTPUT_FORMAT  : {values.get('OUTPUT_FORMAT', 'md')}")
         return 0
 
     run_config_wizard(env_path=env_path)
@@ -185,6 +217,28 @@ def run_models_command(argv: Sequence[str]) -> int:
         for model_id in models:
             print(f"  - {model_id}")
 
+    return 0
+
+
+def run_convert_command(argv: Sequence[str]) -> int:
+    parser = build_convert_parser()
+    args = parser.parse_args(argv)
+    settings = Settings.from_env()
+    target = args.target or settings.output_dir
+
+    try:
+        converted = convert_markdown_target(target, output_dir=args.output_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"[오류] {exc}", file=sys.stderr)
+        return 1
+
+    if not converted:
+        print(f"변환할 마크다운(.md) 파일이 없습니다: {target}")
+        return 0
+
+    print(f"HTML 변환 완료 ({len(converted)}건):")
+    for html_path in converted:
+        print(f"  -> {html_path}")
     return 0
 
 
@@ -257,6 +311,8 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
                     topic_title=topic,
                     category=category,
                     output_dir=output_dir,
+                    length=options.length,
+                    convert_html=options.convert_html,
                 )
                 mark_topic_written(topic, category, topics_path_for(settings.env_file))
                 print(f"  -> 저장 완료: {result.output_path}")
@@ -285,6 +341,8 @@ def run_generate_command(argv: Sequence[str]) -> int:
         rss_limit=args.rss_limit,
         output_dir=args.output_dir or settings.output_dir,
         topics_only=args.topics_only,
+        length=args.length,
+        convert_html=args.convert or settings.output_format == "html",
     )
     return execute_generation(options, settings)
 
@@ -330,6 +388,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if raw_args and raw_args[0] == "models":
         return run_models_command(raw_args[1:])
+
+    if raw_args and raw_args[0] == "convert":
+        return run_convert_command(raw_args[1:])
 
     if not raw_args or raw_args[0] in {"menu", "interactive"}:
         return run_interactive_command()
