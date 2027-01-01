@@ -255,6 +255,7 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
         rss_items = fetch_rss_items(options.rss_url, limit=options.rss_limit)
         print(f"수집된 RSS 항목: {len(rss_items)}건")
 
+    exit_code = 0
     for provider_name in provider_names:
         model_override = options.model if options.provider != "both" else None
         try:
@@ -277,11 +278,16 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
             topic_jobs = [(options.topic, options.category)]
         else:
             print(f"주제 영역 '{options.category}'에 대한 글감 {options.count}개 추천 중...")
-            recommended = generator.generate_topics(
-                category=options.category,
-                count=options.count,
-                reference_items=rss_items,
-            )
+            try:
+                recommended = generator.generate_topics(
+                    category=options.category,
+                    count=options.count,
+                    reference_items=rss_items,
+                )
+            except Exception as exc:
+                print(f"[오류] [{provider.name}] 글감 추천 실패: {exc}", file=sys.stderr)
+                exit_code = 1
+                continue
             if not recommended:
                 print("추천된 글감이 없습니다.")
                 continue
@@ -319,7 +325,7 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
             except Exception as exc:
                 print(f"  -> 오류 발생: {exc}", file=sys.stderr)
 
-    return 0
+    return exit_code
 
 
 def run_generate_command(argv: Sequence[str]) -> int:

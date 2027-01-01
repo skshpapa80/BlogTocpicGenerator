@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -36,7 +38,8 @@ from blog_generator.storage import (
     save_html_post,
     save_markdown_post,
 )
-from main import build_generate_parser, run_convert_command
+from blog_generator.interactive import GenerateOptions
+from main import build_generate_parser, execute_generation, run_convert_command
 
 
 class FakeProvider(LLMProvider):
@@ -292,6 +295,58 @@ class TestBlogGeneratorAndProviders(unittest.TestCase):
         provider = NvidiaProvider(api_key="test-key", model="deepseek-ai/deepseek-r1")
         result = provider.generate_text("sys", "user")
         self.assertEqual(result, "# 제목\n\n본문입니다.")
+
+    @patch("blog_generator.providers.nvidia_provider.OpenAI")
+    def test_nvidia_provider_raises_when_truncated(self, mock_openai_cls: MagicMock) -> None:
+        mock_client = mock_openai_cls.return_value
+        provider = NvidiaProvider(api_key="test-key")
+        for content in ("# 제목\n\n쓰다 만 본문", "<think>끝나지 않은 추론", None):
+            with self.subTest(content=content):
+                mock_choice = MagicMock(finish_reason="length")
+                mock_choice.message.content = content
+                mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
+                with self.assertRaisesRegex(RuntimeError, "잘렸습니다"):
+                    provider.generate_text("sys", "user")
+
+    def test_topic_failure_continues_with_next_provider(self) -> None:
+        failing = MagicMock(model="gemini-model")
+        failing.name = "gemini"
+        failing.generate_text.side_effect = RuntimeError("quota exceeded")
+        working = FakeProvider(responses=["알파 글감", "# 알파 글감\n\n본문"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "output"
+            settings = Settings(
+                gemini_api_key="test",
+                gemini_model="gemini-model",
+                nvidia_api_key="test",
+                nvidia_model="fake-model",
+                nvidia_base_url="https://example.invalid/v1",
+                output_dir=str(out_dir),
+                env_file=Path(tmpdir) / ".env",
+            )
+            options = GenerateOptions(
+                provider="both",
+                model=None,
+                category="IT/AI",
+                topic=None,
+                count=1,
+                rss_url=None,
+                rss_limit=5,
+                output_dir=str(out_dir),
+                topics_only=False,
+            )
+            stderr = io.StringIO()
+            with (
+                patch("main.create_provider", side_effect=[failing, working]),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr),
+            ):
+                exit_code = execute_generation(options, settings)
+
+            self.assertEqual(exit_code, 1)
+            self.assertIn("글감 추천 실패: quota exceeded", stderr.getvalue())
+            self.assertEqual(len(list(out_dir.glob("*.md"))), 1)
 
     @patch("blog_generator.providers.nvidia_provider.OpenAI")
     def test_nvidia_provider_list_models(self, mock_openai_cls: MagicMock) -> None:

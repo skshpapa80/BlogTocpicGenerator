@@ -40,7 +40,13 @@ class NvidiaProvider(LLMProvider):
             max_tokens=6144,
             stream=False,
         )
-        content = (completion.choices[0].message.content or "").strip()
+        choice = completion.choices[0]
+        if choice.finish_reason == "length":
+            raise RuntimeError(
+                f"NVIDIA API({self.model}) 응답이 토큰 한도에 걸려 중간에 잘렸습니다. "
+                "글 분량을 줄이거나 다른 모델을 사용해 주세요."
+            )
+        content = (choice.message.content or "").strip()
         # 추론 모델(예: DeepSeek R1 등)이 <think> 태그를 포함하는 경우 본문만 정제
         content = _THINK_BLOCK_RE.sub("", content).strip()
         if not content:
