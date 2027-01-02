@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import re
 
-from openai import OpenAI
+from openai import OpenAI, Timeout
 
 from .base import LLMProvider
 
 MAX_OUTPUT_TOKENS = 16_384  # 추론 모델은 추론 과정도 이 한도에 포함됩니다.
+REQUEST_TIMEOUT_SECONDS = 300.0  # 시도 1회당 제한 시간
+CONNECT_TIMEOUT_SECONDS = 10.0
+MAX_ATTEMPTS = 3  # 첫 요청 포함
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
 
@@ -25,7 +28,13 @@ class NvidiaProvider(LLMProvider):
         if not api_key:
             raise ValueError("NVIDIA_API_KEY 환경 변수가 설정되어 있지 않습니다.")
         self.model = model
-        self._client = OpenAI(base_url=base_url, api_key=api_key)
+        self._client = OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            timeout=Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
+            # 시간 초과, 연결 실패, 408/409/429/5xx 응답일 때만 SDK가 재시도합니다.
+            max_retries=MAX_ATTEMPTS - 1,
+        )
 
     def generate_text(
         self,
