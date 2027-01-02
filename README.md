@@ -56,16 +56,18 @@ BlogTocpicGenerator/
 .\.venv\Scripts\python main.py
 ```
 
-메인 메뉴는 네 가지 작업과 환경설정입니다.
+메인 메뉴 구성은 다음과 같습니다.
 
 1. **모델 선택** — Gemini, Build NVIDIA, 또는 둘 다. 기본 모델, 목록, 모델 ID 중 하나를 고릅니다.
 2. **글감 입력** — 제목을 직접 쓰거나, 저장해 둔 글감을 고릅니다.
 3. **글 제목만 작성** — 환경설정의 주제와 개수로 글감 제목만 추천합니다.
 4. **글까지 작성** — 입력해 둔 글감으로 본문을 씁니다. 글감이 없으면 추천한 뒤 본문까지 작성합니다.
 5. **환경설정** — API 키, 주제 영역, 추천 개수, RSS, 저장 경로.
+6. **출력 형식 선택** — 새 글을 Markdown(`.md`)과 HTML(`.html`) 중 어떤 형식으로 저장할지 고릅니다.
+7. **기존 MD 파일 HTML 변환** — 저장 경로에 있는 `.md` 파일을 골라 `.html`로 변환합니다.
 0. 종료
 
-AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다. Windows에서는 `%APPDATA%\BlogTocpicGenerator\topics.json`입니다. 글감 입력에서 그 제목을 고른 뒤 **글까지 작성**을 실행하면 됩니다. 여러 개는 `1,3`, 전체는 `a`입니다.
+AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다. Windows에서는 `%APPDATA%\BlogTocpicGenerator\topics.json`입니다. RSS를 참고해 추천받았다면 그 자료도 함께 저장됩니다. 글감 입력에서 그 제목을 고른 뒤 **글까지 작성**을 실행하면 됩니다. 여러 개는 `1,3`, 전체는 `a`입니다.
 
 `python main.py menu`도 같은 대화형 화면을 엽니다.
 
@@ -98,10 +100,21 @@ AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다.
 .\.venv\Scripts\python main.py --provider both --category "클라우드 아키텍처" --topic "Docker와 Kubernetes의 핵심 차이점"
 ```
 
-### 4. RSS 피드를 참고해 글감 추천받기
+### 4. RSS 피드를 참고해 글감 추천 + 블로그 글 생성
 ```powershell
 .\.venv\Scripts\python main.py --provider gemini --category "테크 트렌드" --rss-url "https://news.hada.io/rss/news" --count 3
 ```
+
+수집한 RSS 항목은 글감 추천과 본문 작성에 모두 쓰입니다. 본문에는 글감과 관련된 항목만 활용하고, 글 끝에 출처 링크를 표시하도록 AI에 요청합니다.
+
+| 실행 방식 | 본문에 쓰는 RSS 자료 |
+|---|---|
+| `--rss-url` 지정 (`--topic`과 함께 써도 적용) | 실행할 때 수집한 항목 |
+| 메뉴에서 글감 추천부터 본문까지 한 번에 작성 | 환경설정의 RSS URL에서 수집한 항목 |
+| 메뉴에서 저장된 글감 선택 | 추천할 때 `topics.json`에 함께 저장한 항목 (없으면 사용 안 함) |
+| 메뉴에서 제목 직접 입력 | 사용 안 함 |
+
+> RSS에는 보통 기사 전문이 아닌 요약만 들어 있습니다. AI가 원문에 없는 내용을 덧붙이거나 추측을 사실처럼 쓸 수 있으니, 발행 전에 출처와 대조하세요.
 
 ### 5. 글감만 추천받기
 ```powershell
@@ -124,3 +137,16 @@ AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다.
 대화형 메뉴(`.\.venv\Scripts\python main.py`)에서도 **6번(출력 형식 선택)**으로 기본 형식을 MD/HTML로 전환하거나, **7번(기존 MD 파일 HTML 변환)**으로 저장된 `.md` 파일을 골라 바로 변환할 수 있습니다.
 
 생성된 파일은 기본적으로 `output/` 폴더에 `YYYYMMDD_HHMMSS_{provider}_{제목}.md` (또는 HTML 모드 시 `.html`) 형식으로 저장됩니다.
+
+## Gemini 요청 시간 제한과 재시도
+
+Gemini 서버가 혼잡하거나 응답이 늦으면 자동으로 다시 요청합니다.
+
+- **시간 제한**: 시도 1회당 120초
+- **시도 횟수**: 첫 요청을 포함해 최대 3회 (약 5초, 10초 간격)
+- **재시도 대상**: 시간 초과, 연결 실패, HTTP 408·429·5xx 오류
+- **재시도하지 않는 경우**: 잘못된 요청이나 API 키 오류
+
+세 번 모두 시간 초과되면 요청 하나에 6분 남짓 걸릴 수 있으며, 재시도 중에는 별도 안내가 표시되지 않습니다. 모두 실패하면 오류를 표시하고 다음 글감이나 프로바이더로 넘어갑니다. 503 오류가 계속되면 나중에 다시 실행하거나 `--model`로 다른 모델을 지정하세요.
+
+값은 `blog_generator/providers/gemini_provider.py` 위쪽의 `REQUEST_TIMEOUT_MS`, `MAX_ATTEMPTS`, `RETRY_INITIAL_DELAY`, `RETRY_MAX_DELAY`에서 바꿀 수 있습니다.
