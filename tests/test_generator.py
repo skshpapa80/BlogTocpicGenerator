@@ -22,6 +22,7 @@ from blog_generator.generator import (
     clean_markdown_output,
     parse_topic_lines,
 )
+from blog_generator.interactive import GenerateOptions
 from blog_generator.prompts import (
     POST_SYSTEM_PROMPT,
     TOPIC_SYSTEM_PROMPT,
@@ -38,7 +39,6 @@ from blog_generator.storage import (
     save_html_post,
     save_markdown_post,
 )
-from blog_generator.interactive import GenerateOptions
 from main import build_generate_parser, execute_generation, run_convert_command
 
 

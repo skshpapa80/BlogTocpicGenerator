@@ -25,6 +25,7 @@ class _Session:
     selected_topics: tuple[tuple[str, str], ...] = ()
     convert_html: bool = False
 
+
 _PROVIDER_BY_KEY = {
     "1": "gemini",
     "2": "nvidia",
