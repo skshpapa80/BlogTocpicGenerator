@@ -439,6 +439,26 @@ class TestExternalEnvConfig(unittest.TestCase):
             self.assertNotIn(project_root, env_path.parents)
             self.assertEqual(env_path.name, ".env")
 
+    def test_legacy_config_dir_is_used_only_when_new_one_has_no_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir)
+            base_dir = home if os.name == "nt" else home / ".config"
+            new_env = base_dir / "BlogTopicGenerator" / ".env"
+            legacy_env = base_dir / "BlogTocpicGenerator" / ".env"
+            with patch.dict(os.environ, {"APPDATA": tmpdir}), patch.object(
+                Path, "home", return_value=home
+            ):
+                os.environ.pop(ENV_PATH_OVERRIDE_VAR, None)
+                self.assertEqual(get_env_file_path(), new_env)
+
+                legacy_env.parent.mkdir(parents=True)
+                legacy_env.write_text("GEMINI_API_KEY=old\n", encoding="utf-8")
+                new_env.parent.mkdir(parents=True)
+                self.assertEqual(get_env_file_path(), legacy_env)
+
+                new_env.write_text("GEMINI_API_KEY=new\n", encoding="utf-8")
+                self.assertEqual(get_env_file_path(), new_env)
+
     def test_mask_secret(self) -> None:
         self.assertEqual(mask_secret(None), "미설정")
         self.assertEqual(mask_secret("short"), "*****")

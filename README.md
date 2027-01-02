@@ -1,11 +1,11 @@
-# BlogTocpicGenerator
+# BlogTopicGenerator
 
 Google GenAI (`google-genai`) API와 Build NVIDIA (NVIDIA NIM) 모델 API를 활용해 블로그 글감을 추천받고 완성된 마크다운 포스팅을 `output/` 폴더에 저장하는 Python 프로젝트입니다.
 
 ## 프로젝트 구조
 
 ```text
-BlogTocpicGenerator/
+BlogTopicGenerator/
 ├── blog_generator/
 │   ├── config.py              # 환경 변수 및 기본 설정 로드
 │   ├── prompts.py             # 글감 추천 / 본문 작성 프롬프트 템플릿
@@ -35,8 +35,9 @@ BlogTocpicGenerator/
 
 2. API 키 설정 (`config` 명령어):
    API 키는 Git 저장소 외부의 사용자 설정 경로에 `.env` 파일로 안전하게 저장됩니다.
-   - Windows 기본 경로: `%APPDATA%\BlogTocpicGenerator\.env`
-   - Linux/macOS 기본 경로: `~/.config/BlogTocpicGenerator/.env`
+   - Windows 기본 경로: `%APPDATA%\BlogTopicGenerator\.env`
+   - Linux/macOS 기본 경로: `~/.config/BlogTopicGenerator/.env`
+   - 옛 이름의 폴더(`BlogTocpicGenerator`)에만 `.env`가 있으면 그 폴더를 계속 사용합니다. 새 폴더로 옮기려면 `.env`와 `topics.json`을 함께 옮기세요.
    - (선택) `BLOG_GENERATOR_ENV_FILE` 환경 변수로 저장 경로 변경 가능
 
    ```powershell
@@ -68,7 +69,7 @@ BlogTocpicGenerator/
 7. **기존 MD 파일 HTML 변환** — 저장 경로에 있는 `.md` 파일을 골라 `.html`로 변환합니다.
 0. 종료
 
-AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다. Windows에서는 `%APPDATA%\BlogTocpicGenerator\topics.json`입니다. RSS를 참고해 추천받았다면 그 자료도 함께 저장됩니다. 글감 입력에서 그 제목을 고른 뒤 **글까지 작성**을 실행하면 됩니다. 여러 개는 `1,3`, 전체는 `a`입니다.
+AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다. Windows에서는 `%APPDATA%\BlogTopicGenerator\topics.json`입니다. RSS를 참고해 추천받았다면 그 자료도 함께 저장됩니다. 글감 입력에서 그 제목을 고른 뒤 **글까지 작성**을 실행하면 됩니다. 여러 개는 `1,3`, 전체는 `a`입니다.
 
 `python main.py menu`도 같은 대화형 화면을 엽니다.
 

@@ -7,7 +7,9 @@ from typing import Callable
 
 from dotenv import dotenv_values, load_dotenv
 
-APP_DIR_NAME = "BlogTocpicGenerator"
+APP_DIR_NAME = "BlogTopicGenerator"
+# 오타가 있던 옛 이름. 이 폴더에 설정을 저장해 둔 사용자를 위해 계속 읽습니다.
+LEGACY_APP_DIR_NAME = "BlogTocpicGenerator"
 ENV_PATH_OVERRIDE_VAR = "BLOG_GENERATOR_ENV_FILE"
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -22,17 +24,22 @@ DEFAULT_RSS_LIMIT = 5
 
 
 def get_env_file_path() -> Path:
-    """프로젝트 폴더 외부의 사용자 설정 경로에 있는 .env 파일 경로를 반환합니다."""
+    """프로젝트 폴더 외부의 사용자 설정 경로에 있는 .env 파일 경로를 반환합니다.
+
+    새 이름의 폴더에 .env가 없고 옛 이름의 폴더에만 있으면 옛 경로를 반환합니다.
+    """
     override = os.getenv(ENV_PATH_OVERRIDE_VAR)
     if override:
         return Path(override).expanduser()
 
-    if os.name == "nt":
-        appdata = os.getenv("APPDATA")
-        if appdata:
-            return Path(appdata) / APP_DIR_NAME / ".env"
+    appdata = os.getenv("APPDATA") if os.name == "nt" else None
+    base_dir = Path(appdata) if appdata else Path.home() / ".config"
 
-    return Path.home() / ".config" / APP_DIR_NAME / ".env"
+    env_path = base_dir / APP_DIR_NAME / ".env"
+    legacy_path = base_dir / LEGACY_APP_DIR_NAME / ".env"
+    if not env_path.exists() and legacy_path.exists():
+        return legacy_path
+    return env_path
 
 
 def mask_secret(value: str | None) -> str:
