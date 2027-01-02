@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -28,6 +30,7 @@ _NVIDIA_OK = {
 class _RetryCases:
     """로컬 모의 서버로 실제 SDK의 시간 제한과 재시도 동작을 확인합니다."""
 
+    label: str
     ok_body: dict
     max_attempts: int
     server_error: type[Exception]
@@ -64,8 +67,10 @@ class _RetryCases:
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        self.notices = io.StringIO()
         try:
-            return self._call(f"http://127.0.0.1:{server.server_port}", timeout_seconds), len(requests)
+            with redirect_stderr(self.notices):
+                return self._call(f"http://127.0.0.1:{server.server_port}", timeout_seconds), len(requests)
         except Exception as exc:
             return exc, len(requests)
         finally:
@@ -76,6 +81,11 @@ class _RetryCases:
 
     def test_retries_overload_then_succeeds(self) -> None:
         self.assertEqual(self._generate([503, 429, 200]), ("완성된 글", 3))
+        first, second = self.notices.getvalue().splitlines()
+        self.assertIn(f"[재시도] {self.label} 서버 오류(503)", first)
+        self.assertIn("(2/3번째 시도)", first)
+        self.assertIn(f"[재시도] {self.label} 사용량 한도 초과(429)", second)
+        self.assertIn("(3/3번째 시도)", second)
 
     def test_gives_up_after_max_attempts(self) -> None:
         result, count = self._generate([503])
@@ -86,14 +96,17 @@ class _RetryCases:
         result, count = self._generate([400])
         self.assertIsInstance(result, self.client_error)
         self.assertEqual(count, 1)
+        self.assertEqual(self.notices.getvalue(), "")
 
     def test_times_out_and_retries(self) -> None:
         started = time.monotonic()
         self.assertEqual(self._generate(["hang", 200], timeout_seconds=0.5), ("완성된 글", 2))
         self.assertLess(time.monotonic() - started, 5)
+        self.assertIn(f"{self.label} 응답 시간 초과", self.notices.getvalue())
 
 
 class TestGeminiTimeoutAndRetry(_RetryCases, unittest.TestCase):
+    label = "Gemini"
     ok_body = _GEMINI_OK
     max_attempts = gemini_provider.MAX_ATTEMPTS
     server_error = errors.ServerError
@@ -110,6 +123,7 @@ class TestGeminiTimeoutAndRetry(_RetryCases, unittest.TestCase):
 
 
 class TestNvidiaTimeoutAndRetry(_RetryCases, unittest.TestCase):
+    label = "NVIDIA"
     ok_body = _NVIDIA_OK
     max_attempts = nvidia_provider.MAX_ATTEMPTS
     server_error = openai.InternalServerError

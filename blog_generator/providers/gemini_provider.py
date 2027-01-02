@@ -4,11 +4,13 @@ from google import genai
 from google.genai import types
 
 from .base import LLMProvider
+from .retry_notice import show_retry_notice
 
 REQUEST_TIMEOUT_MS = 120_000  # 시도 1회당 제한 시간
 MAX_ATTEMPTS = 3  # 첫 요청 포함
 RETRY_INITIAL_DELAY = 5.0  # 초 단위, 재시도마다 2배로 증가
 RETRY_MAX_DELAY = 30.0
+_SDK_LOGGER = "google_genai._api_client"
 
 
 class GeminiProvider(LLMProvider):
@@ -39,14 +41,15 @@ class GeminiProvider(LLMProvider):
         user_prompt: str,
         temperature: float = 0.7,
     ) -> str:
-        response = self._client.models.generate_content(
-            model=self.model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=temperature,
-            ),
-        )
+        with show_retry_notice(_SDK_LOGGER, "Gemini", MAX_ATTEMPTS):
+            response = self._client.models.generate_content(
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=temperature,
+                ),
+            )
         text = (response.text or "").strip()
         if not text:
             raise RuntimeError(f"Gemini API({self.model})로부터 빈 응답을 받았습니다.")
@@ -54,7 +57,9 @@ class GeminiProvider(LLMProvider):
 
     def list_models(self) -> list[str]:
         models: list[str] = []
-        for item in self._client.models.list():
+        with show_retry_notice(_SDK_LOGGER, "Gemini", MAX_ATTEMPTS):
+            items = list(self._client.models.list())
+        for item in items:
             name = getattr(item, "name", "") or ""
             actions = getattr(item, "supported_actions", None)
             if actions and "generateContent" not in actions:

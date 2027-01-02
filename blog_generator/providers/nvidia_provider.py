@@ -5,11 +5,13 @@ import re
 from openai import OpenAI, Timeout
 
 from .base import LLMProvider
+from .retry_notice import show_retry_notice
 
 MAX_OUTPUT_TOKENS = 16_384  # 추론 모델은 추론 과정도 이 한도에 포함됩니다.
 REQUEST_TIMEOUT_SECONDS = 300.0  # 시도 1회당 제한 시간
 CONNECT_TIMEOUT_SECONDS = 10.0
 MAX_ATTEMPTS = 3  # 첫 요청 포함
+_SDK_LOGGER = "openai._base_client"
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
 
@@ -42,16 +44,17 @@ class NvidiaProvider(LLMProvider):
         user_prompt: str,
         temperature: float = 0.7,
     ) -> str:
-        completion = self._client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=temperature,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            stream=False,
-        )
+        with show_retry_notice(_SDK_LOGGER, "NVIDIA", MAX_ATTEMPTS):
+            completion = self._client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=temperature,
+                max_tokens=MAX_OUTPUT_TOKENS,
+                stream=False,
+            )
         choice = completion.choices[0]
         if choice.finish_reason == "length":
             raise RuntimeError(
@@ -66,6 +69,7 @@ class NvidiaProvider(LLMProvider):
         return content
 
     def list_models(self) -> list[str]:
-        response = self._client.models.list()
+        with show_retry_notice(_SDK_LOGGER, "NVIDIA", MAX_ATTEMPTS):
+            response = self._client.models.list()
         models = [item.id for item in response.data if getattr(item, "id", None)]
         return sorted(set(models))
