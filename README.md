@@ -21,6 +21,7 @@ BlogTocpicGenerator/
 ├── main.py                    # CLI 진입점
 ├── rss_to_blog.py             # 기존 예제 스크립트
 ├── .env.example               # 환경 변수 설정 예시
+├── LICENSE                    # MIT 라이선스
 └── requirements.txt           # 의존성 목록
 ```
 
@@ -161,3 +162,9 @@ NVIDIA 모델의 응답은 요청 한 번에 최대 16,384토큰으로 제한됩
 재시도할 때마다 이유와 대기 시간, 시도 횟수를 화면에 표시합니다. 모두 실패하면 오류를 표시하고 다음 글감이나 프로바이더로 넘어갑니다. 503 오류가 계속되면 나중에 다시 실행하거나 `--model`로 다른 모델을 지정하세요.
 
 시간 제한과 시도 횟수는 `blog_generator/providers/` 폴더의 `gemini_provider.py`와 `nvidia_provider.py` 위쪽에 있는 상수에서 바꿀 수 있습니다.
+
+## 라이선스
+
+이 프로젝트는 [MIT 라이선스](LICENSE)로 배포됩니다. 저작권 표시와 라이선스 문구를 유지하면 상업적 이용을 포함해 자유롭게 사용, 수정, 재배포할 수 있습니다. 소프트웨어는 어떠한 보증도 없이 "있는 그대로" 제공됩니다.
+
+Copyright (c) 2026 Yongho Cho
