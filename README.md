@@ -138,6 +138,13 @@ AI가 추천한 글감 제목은 설정 폴더의 `topics.json`에 남습니다.
 
 생성된 파일은 기본적으로 `output/` 폴더에 `YYYYMMDD_HHMMSS_{provider}_{제목}.md` (또는 HTML 모드 시 `.html`) 형식으로 저장됩니다.
 
+## NVIDIA 출력 토큰 한도
+
+NVIDIA 모델의 응답은 요청 한 번에 최대 16,384토큰으로 제한됩니다. 추론 모델은 추론 과정도 이 한도에 포함되므로 실제 글보다 많은 토큰을 씁니다.
+
+- 응답이 한도에 걸려 잘리면 글을 저장하지 않고 오류를 표시합니다. `--length short`로 분량을 줄이거나 다른 모델을 사용하세요.
+- 모델마다 허용하는 한도가 달라 요청이 거부될 수 있습니다. 이때는 `blog_generator/providers/nvidia_provider.py`의 `MAX_OUTPUT_TOKENS` 값을 낮추세요.
+
 ## Gemini 요청 시간 제한과 재시도
 
 Gemini 서버가 혼잡하거나 응답이 늦으면 자동으로 다시 요청합니다.

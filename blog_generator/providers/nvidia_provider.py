@@ -6,7 +6,9 @@ from openai import OpenAI
 
 from .base import LLMProvider
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
+MAX_OUTPUT_TOKENS = 16_384  # 추론 모델은 추론 과정도 이 한도에 포함됩니다.
+
+_THINK_BLOCK_RE =re.compile(r"<think>.*?</think>", flags=re.DOTALL)
 
 
 class NvidiaProvider(LLMProvider):
@@ -38,7 +40,7 @@ class NvidiaProvider(LLMProvider):
                 {"role": "user", "content": user_prompt},
             ],
             temperature=temperature,
-            max_tokens=6144,
+            max_tokens=MAX_OUTPUT_TOKENS,
             stream=False,
         )
         choice = completion.choices[0]
