@@ -88,6 +88,34 @@ class TestPromptsAndParsing(unittest.TestCase):
         )
         self.assertIn("3,500~5,000자 내외", long_prompt)
 
+    def test_post_user_prompt_includes_rss_references(self) -> None:
+        prompt = build_post_user_prompt(
+            topic_title="새 릴리스 정리",
+            category="IT/AI",
+            reference_items=[
+                {
+                    "title": "릴리스 {1.0}",
+                    "link": "https://example.com/1",
+                    "published": "2027-01-01",
+                    "summary": "가" * 2000,
+                },
+                {"title": "", "link": "https://example.com/empty", "summary": ""},
+            ],
+        )
+        self.assertIn("[참고 RSS 자료]", prompt)
+        self.assertIn("제목: 릴리스 {1.0}", prompt)
+        self.assertIn("링크: https://example.com/1", prompt)
+        self.assertIn("발행일: 2027-01-01", prompt)
+        self.assertEqual(prompt.count("가" * 1500), 1)
+        self.assertNotIn("가" * 1501, prompt)
+        self.assertNotIn("https://example.com/empty", prompt)
+
+        for items in (None, [], [{"title": "", "summary": ""}]):
+            self.assertNotIn(
+                "[참고 RSS 자료]",
+                build_post_user_prompt("글감", "IT/AI", reference_items=items),
+            )
+
     def test_parse_topic_lines_cleans_bullets_numbers_and_quotes(self) -> None:
         raw = """
         1. "파이썬 가상환경 완벽 정리"
@@ -307,6 +335,44 @@ class TestBlogGeneratorAndProviders(unittest.TestCase):
                 mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
                 with self.assertRaisesRegex(RuntimeError, "잘렸습니다"):
                     provider.generate_text("sys", "user")
+
+    def test_rss_items_reach_topic_and_post_prompts(self) -> None:
+        provider = FakeProvider(responses=["알파 글감", "# 알파 글감\n\n본문"])
+        items = [{"title": "RSS 소식", "link": "https://example.com/1", "summary": "RSS 핵심 내용"}]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(
+                gemini_api_key="test",
+                gemini_model="fake-model",
+                nvidia_api_key=None,
+                nvidia_model="unused",
+                nvidia_base_url="https://example.invalid/v1",
+                output_dir=tmpdir,
+                env_file=Path(tmpdir) / ".env",
+            )
+            options = GenerateOptions(
+                provider="gemini",
+                model=None,
+                category="IT/AI",
+                topic=None,
+                count=1,
+                rss_url="https://example.com/rss",
+                rss_limit=5,
+                output_dir=tmpdir,
+                topics_only=False,
+            )
+            with (
+                patch("main.create_provider", return_value=provider),
+                patch("main.fetch_rss_items", return_value=items),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(execute_generation(options, settings), 0)
+
+        self.assertEqual(len(provider.calls), 2)
+        for _, user_prompt, _ in provider.calls:
+            self.assertIn("RSS 핵심 내용", user_prompt)
+            self.assertIn("단정하", user_prompt)
+        self.assertIn("https://example.com/1", provider.calls[1][1])
 
     def test_topic_failure_continues_with_next_provider(self) -> None:
         failing = MagicMock(model="gemini-model")

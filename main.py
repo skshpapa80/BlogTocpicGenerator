@@ -18,7 +18,13 @@ from blog_generator.interactive import GenerateOptions, run_interactive_menu
 from blog_generator.providers import SUPPORTED_PROVIDERS, create_provider, is_text_generation_model
 from blog_generator.rss import fetch_rss_items
 from blog_generator.storage import convert_markdown_target
-from blog_generator.topics_store import load_topics, mark_topic_written, remember_topics, topics_path_for
+from blog_generator.topics_store import (
+    find_references,
+    load_topics,
+    mark_topic_written,
+    remember_topics,
+    topics_path_for,
+)
 
 
 def build_config_parser() -> argparse.ArgumentParser:
@@ -255,6 +261,8 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
         rss_items = fetch_rss_items(options.rss_url, limit=options.rss_limit)
         print(f"수집된 RSS 항목: {len(rss_items)}건")
 
+    saved_topics = load_topics(topics_path_for(settings.env_file)) if options.selected_topics else []
+
     exit_code = 0
     for provider_name in provider_names:
         model_override = options.model if options.provider != "both" else None
@@ -297,6 +305,7 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
                 category=options.category,
                 provider=provider.name,
                 path=topics_path_for(settings.env_file),
+                references=rss_items,
             )
             print("추천 글감 목록:")
             for idx, topic in enumerate(recommended, start=1):
@@ -312,6 +321,9 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
 
         for idx, (topic, category) in enumerate(topic_jobs, start=1):
             print(f"[{idx}/{len(topic_jobs)}] 본문 작성 중: {topic}")
+            references = rss_items or find_references(saved_topics, topic, category)
+            if references and not rss_items:
+                print(f"  저장된 RSS 자료 {len(references)}건 참고")
             try:
                 result = generator.generate_and_save_post(
                     topic_title=topic,
@@ -319,6 +331,7 @@ def execute_generation(options: GenerateOptions, settings: Settings) -> int:
                     output_dir=output_dir,
                     length=options.length,
                     convert_html=options.convert_html,
+                    reference_items=references,
                 )
                 mark_topic_written(topic, category, topics_path_for(settings.env_file))
                 print(f"  -> 저장 완료: {result.output_path}")

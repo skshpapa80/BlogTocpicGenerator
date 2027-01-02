@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
+
+from .prompts import POST_REFERENCE_SUMMARY_LIMIT
 
 _MAX_STORED_TOPICS = 50
+_REFERENCE_KEYS = ("title", "link", "published", "summary")
 
 
 @dataclass(frozen=True)
@@ -15,6 +19,7 @@ class SavedTopic:
     provider: str
     created_at: str
     written: bool = False
+    references: tuple[dict[str, str], ...] = ()
 
 
 def topics_path_for(env_file: Path) -> Path:
@@ -45,6 +50,7 @@ def load_topics(path: Path) -> list[SavedTopic]:
                 provider=str(item.get("provider", "")).strip(),
                 created_at=str(item.get("created_at", "")).strip(),
                 written=bool(item.get("written", False)),
+                references=_clean_references(item.get("references")),
             )
         )
     return topics
@@ -56,8 +62,13 @@ def remember_topics(
     category: str,
     provider: str,
     path: Path,
+    references: Sequence[dict[str, str]] | None = None,
 ) -> int:
-    """추천 글감을 앞에 추가합니다. 같은 주제의 같은 제목은 한 번만 유지합니다."""
+    """추천 글감을 앞에 추가합니다. 같은 주제의 같은 제목은 한 번만 유지합니다.
+
+    references에는 추천에 참고한 RSS 항목을 넘기며, 비어 있으면 기존에 저장된 자료를 유지합니다.
+    """
+    cleaned_references = _clean_references(references)
     existing = load_topics(path)
     now = datetime.now().isoformat(timespec="minutes")
     added = 0
@@ -74,6 +85,7 @@ def remember_topics(
                 provider=provider,
                 created_at=now,
                 written=previous.written if previous else False,
+                references=cleaned_references or (previous.references if previous else ()),
             ),
         )
         if previous is None:
@@ -89,18 +101,32 @@ def mark_topic_written(title: str, category: str, path: Path) -> None:
     updated: list[SavedTopic] = []
     for topic in topics:
         if topic.title == title.strip() and topic.category == category.strip():
-            updated.append(
-                SavedTopic(
-                    title=topic.title,
-                    category=topic.category,
-                    provider=topic.provider,
-                    created_at=topic.created_at,
-                    written=True,
-                )
-            )
+            updated.append(replace(topic, written=True))
         else:
             updated.append(topic)
     _write_topics(updated, path)
+
+
+def find_references(topics: Sequence[SavedTopic], title: str, category: str) -> list[dict[str, str]]:
+    """저장된 글감에서 추천 당시의 RSS 자료를 찾습니다."""
+    for topic in topics:
+        if topic.title == title.strip() and topic.category == category.strip():
+            return list(topic.references)
+    return []
+
+
+def _clean_references(items: object) -> tuple[dict[str, str], ...]:
+    if not isinstance(items, (list, tuple)):
+        return ()
+    cleaned: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        reference = {key: str(item.get(key) or "").strip() for key in _REFERENCE_KEYS}
+        reference["summary"] = reference["summary"][:POST_REFERENCE_SUMMARY_LIMIT]
+        if reference["title"] or reference["summary"]:
+            cleaned.append(reference)
+    return tuple(cleaned)
 
 
 def _take_match(topics: list[SavedTopic], title: str, category: str) -> SavedTopic | None:

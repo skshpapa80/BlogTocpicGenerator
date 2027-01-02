@@ -511,7 +511,10 @@ def _confirm(
         topic_label = f"AI 추천 {options.count}개 (본문 작성 안 함)"
     else:
         topic_label = f"AI 추천 {options.count}개 후 본문 작성"
-    rss_label = options.rss_url or "사용 안 함"
+    if options.selected_topics:
+        rss_label = "글감과 함께 저장된 자료 (있는 경우)"
+    else:
+        rss_label = options.rss_url or "사용 안 함"
     action_label = "글감만 추천" if options.topics_only else "본문까지 작성"
 
     print_fn("")

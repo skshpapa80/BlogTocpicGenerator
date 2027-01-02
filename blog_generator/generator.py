@@ -90,12 +90,14 @@ class BlogGenerator:
         category: str,
         temperature: float = 0.7,
         length: str = "medium",
+        reference_items: Sequence[dict[str, str]] | None = None,
     ) -> str:
         """단일 글감에 대한 완성된 마크다운 블로그 글을 생성합니다."""
         user_prompt = build_post_user_prompt(
             topic_title=topic_title,
             category=category,
             length=length,
+            reference_items=reference_items,
         )
         raw = self.provider.generate_text(
             system_prompt=POST_SYSTEM_PROMPT,
@@ -112,6 +114,7 @@ class BlogGenerator:
         temperature: float = 0.7,
         length: str = "medium",
         convert_html: bool = False,
+        reference_items: Sequence[dict[str, str]] | None = None,
     ) -> GeneratedPost:
         """블로그 글을 생성하고 output 폴더에 .md(또는 convert_html=True 시 .html) 파일로 저장합니다."""
         markdown = self.generate_post(
@@ -119,6 +122,7 @@ class BlogGenerator:
             category=category,
             temperature=temperature,
             length=length,
+            reference_items=reference_items,
         )
         saver = save_html_post if convert_html else save_markdown_post
         saved_path = saver(

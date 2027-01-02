@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -211,8 +212,10 @@ class _FakeProvider(LLMProvider):
 
     def __init__(self, responses: list[str]) -> None:
         self._responses = list(responses)
+        self.prompts: list[str] = []
 
     def generate_text(self, system_prompt: str, user_prompt: str, temperature: float = 0.7) -> str:
+        self.prompts.append(user_prompt)
         return self._responses.pop(0)
 
     def list_models(self) -> list[str]:
@@ -241,6 +244,58 @@ class TestSavedTopicStore(unittest.TestCase):
             self.assertTrue(topics[0].written)
             self.assertFalse(topics[1].written)
             self.assertEqual(topics[0].provider, "gemini")
+
+    def test_references_survive_rewrites_and_old_files_still_load(self) -> None:
+        item = {"title": "소식", "link": "https://example.com/1", "published": "", "summary": "가" * 2000}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = topics_path_for(Path(tmp) / ".env")
+            remember_topics(["글감"], category="IT/AI", provider="gemini", path=path, references=[item])
+            mark_topic_written("글감", "IT/AI", path)
+            remember_topics(["글감"], category="IT/AI", provider="nvidia", path=path)
+            topic = load_topics(path)[0]
+            self.assertTrue(topic.written)
+            self.assertEqual(topic.references, ({**item, "summary": "가" * 1500},))
+
+            old = {"title": "옛 글감", "category": "IT/AI", "provider": "gemini", "created_at": "", "written": False}
+            path.write_text(json.dumps({"topics": [old]}), encoding="utf-8")
+            self.assertEqual(load_topics(path)[0].references, ())
+
+    def test_saved_topic_post_uses_references_from_recommendation(self) -> None:
+        from main import execute_generation
+
+        item = {"title": "소식", "link": "https://example.com/1", "published": "", "summary": "RSS 핵심 내용"}
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(
+                gemini_api_key="gemini-key",
+                gemini_model="gemini-test",
+                nvidia_api_key=None,
+                nvidia_model="nvidia/test",
+                nvidia_base_url="https://integrate.api.nvidia.com/v1",
+                output_dir=tmp,
+                env_file=Path(tmp) / ".env",
+            )
+
+            def options(**overrides) -> GenerateOptions:
+                values = dict(
+                    provider="gemini", model=None, category="IT/AI", topic=None, count=1,
+                    rss_url=None, rss_limit=5, output_dir=tmp, topics_only=False,
+                )
+                return GenerateOptions(**{**values, **overrides})
+
+            provider = _FakeProvider(["알파 글감", "# 알파\n\n본문", "# 기타\n\n본문"])
+            with (
+                patch("main.create_provider", return_value=provider),
+                patch("main.fetch_rss_items", return_value=[item]) as fetch,
+            ):
+                execute_generation(options(rss_url="https://example.com/rss", topics_only=True), settings)
+                execute_generation(
+                    options(selected_topics=(("알파 글감", "IT/AI"), ("자료 없는 글감", "IT/AI"))), settings
+                )
+
+            fetch.assert_called_once()
+            self.assertIn("RSS 핵심 내용", provider.prompts[1])
+            self.assertIn("https://example.com/1", provider.prompts[1])
+            self.assertNotIn("[참고 RSS 자료]", provider.prompts[2])
 
     def test_generation_remembers_titles_and_marks_written_posts(self) -> None:
         from main import execute_generation
